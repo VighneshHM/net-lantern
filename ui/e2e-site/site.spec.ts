@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 import { collectRequests, heroReady, noHorizontalScroll, pokeDemoAndChips, scrollThrough } from "./helpers";
 
 const ORIGIN = "http://127.0.0.1:47860/";
@@ -547,11 +547,11 @@ test("nav_underline_follows_the_scroll_between_features_and_diagnosis", async ({
   const seen: string[] = [];
   for (let y = from; y <= to; y += 250) {
     await page.evaluate((t) => window.scrollTo({ top: t, behavior: "instant" }), y);
-    await page.waitForTimeout(350);
+    // Wait until the scroll-spy has settled on exactly one link, then check the underline.
+    await expect.poll(() => page.locator(".toplink.on").count()).toBe(1);
     await expect(ind).toHaveCSS("opacity", "1");
-    const on = await page.locator(".toplink.on").allTextContents();
-    expect(on.length).toBe(1);
-    if (seen[seen.length - 1] !== on[0]) seen.push(on[0]);
+    const on = (await page.locator(".toplink.on").textContent())!;
+    if (seen[seen.length - 1] !== on) seen.push(on);
   }
   // Features, then the story keeps Features, then Live demo, then Diagnosis, in this order.
   expect(seen).toEqual(["Features", "Live demo", "Diagnosis"]);
@@ -606,7 +606,7 @@ test("story_steps_follow_scroll", async ({ page }) => {
   await expect(sec).toHaveClass(/story-on/);
   await expect(sec).toHaveCSS("height", "2800px");
   await expect(page.locator(".story-pin")).toHaveCSS("position", "sticky");
-  await expect(page.locator(".story-pin")).toHaveCSS("top", "96px");
+  await expect(page.locator(".story-pin")).toHaveCSS("top", "80px");
   const goTo = async (p: number) => {
     const y = await page.evaluate((p) => {
       const r = document.getElementById("story")!.getBoundingClientRect();
@@ -673,14 +673,14 @@ test("scan_sections_read_in_full_without_javascript", async ({ browser }) => {
   await ctx.close();
 });
 
-test("reduced_motion_shows_end_states", async ({ browser }) => {
+// Counts the frames, intervals and timeouts that the three scan modules ask for (the hero and the
+// terminal have their own checks), told apart by the script that made the call.
+async function countingContext(browser: Browser, reducedMotion: "reduce" | "no-preference") {
   const ctx = await browser.newContext({
-    reducedMotion: "reduce",
+    reducedMotion,
     viewport: { width: 1280, height: 800 },
-    baseURL: "http://127.0.0.1:47860/net-lantern/",
+    baseURL: ORIGIN + "net-lantern/",
   });
-  // Count the frames, intervals and timeouts that the three scan modules ask for (the hero and the
-  // terminal have their own checks), told apart by the script that made the call.
   await ctx.addInitScript(() => {
     const w = window as unknown as Record<string, unknown> & { __calls: string[] };
     w.__calls = [];
@@ -692,6 +692,25 @@ test("reduced_motion_shows_end_states", async ({ browser }) => {
       };
     }
   });
+  return ctx;
+}
+const calls = (page: Page) => page.evaluate(() => (window as unknown as { __calls: string[] }).__calls);
+
+test("the_call_counter_sees_calls_when_motion_is_allowed", async ({ browser }) => {
+  // Control for the reduced-motion test below: the same wrapper must record calls here.
+  const ctx = await countingContext(browser, "no-preference");
+  const page = await ctx.newPage();
+  await page.goto("./");
+  await scrollThrough(page, 400);
+  await pokeDemoAndChips(page);
+  const seen = await calls(page);
+  expect(seen).toContain("setInterval");
+  expect(seen).toContain("requestAnimationFrame");
+  await ctx.close();
+});
+
+test("reduced_motion_shows_end_states", async ({ browser }) => {
+  const ctx = await countingContext(browser, "reduce");
   const page = await ctx.newPage();
   await page.goto("./");
   await expect(page.locator("canvas[data-hero]")).toHaveAttribute("data-mode", "sweep");
@@ -701,10 +720,11 @@ test("reduced_motion_shows_end_states", async ({ browser }) => {
   await page.locator("#demo").scrollIntoViewIfNeeded();
   await expect(rowsShown(page)).toHaveCount(6);
   await expect(page.locator("[data-dhead]")).toHaveText("6 devices found · 1 new");
-  await expect(page.locator("[data-demo] button")).toHaveText("Run demo scan");
+  // Nothing to replay, so the demo button is not offered.
+  await expect(page.locator("[data-demo] button")).toBeHidden();
   await page.locator("#diagnose").scrollIntoViewIfNeeded();
   await expect(page.locator("[data-verdict]:not([hidden])")).toContainText("DNS is failing");
-  // Using the controls shows the end state at once, still with no timer.
+  // Using the chips shows the end state at once, still with no timer.
   await pokeDemoAndChips(page);
   await expect(page.locator("[data-verdict]:not([hidden])")).toContainText("Your internet connection is down");
   expect(await page.locator("[data-layer] .pill").allTextContents()).toEqual([
@@ -716,6 +736,56 @@ test("reduced_motion_shows_end_states", async ({ browser }) => {
   ]);
   await expect(rowsShown(page)).toHaveCount(6);
   await page.waitForTimeout(1000);
-  expect(await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)).toEqual([]);
+  expect(await calls(page)).toEqual([]);
   await ctx.close();
+});
+
+test("story_pin_fits_the_viewport", async ({ page }) => {
+  const fits = [
+    { width: 1366, height: 650 },
+    { width: 1280, height: 720 },
+    { width: 1440, height: 700 },
+    { width: 1920, height: 1080 },
+  ];
+  for (const vp of fits) {
+    await page.setViewportSize(vp);
+    await page.goto("./");
+    await expect(page.locator("#story")).toHaveClass(/story-on/);
+    for (const p of [0.1, 0.4, 0.6, 0.9]) {
+      await page.evaluate((p) => {
+        const r = document.getElementById("story")!.getBoundingClientRect();
+        window.scrollTo({ top: r.top + window.scrollY + p * (r.height - window.innerHeight), behavior: "instant" });
+      }, p);
+      await page.waitForTimeout(80);
+      const m = await page.evaluate(() => {
+        const pin = document.querySelector(".story-pin")!.getBoundingClientRect();
+        const stage = document.querySelector(".pane:not([hidden])") as HTMLElement;
+        const left = document.querySelector(".story-l") as HTMLElement;
+        const steps = document.querySelector(".ssteps") as HTMLElement;
+        return {
+          bottom: pin.bottom,
+          vh: window.innerHeight,
+          // 2 px of slack for the panel's corner marks and subpixel rounding
+          stage: stage.scrollHeight - stage.clientHeight,
+          left: left.scrollHeight - left.clientHeight,
+          steps: steps.scrollHeight - steps.clientHeight,
+        };
+      });
+      const tag = `${vp.width}x${vp.height} at ${p}`;
+      expect(m.bottom, tag).toBeLessThanOrEqual(m.vh - 8);
+      expect(m.stage, tag).toBeLessThanOrEqual(2);
+      expect(m.left, tag).toBeLessThanOrEqual(2);
+      expect(m.steps, tag).toBeLessThanOrEqual(2);
+    }
+  }
+});
+
+test("story_is_stacked_on_a_short_window", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 560 });
+  await page.goto("./");
+  await expect(page.locator("#story")).not.toHaveClass(/story-on/);
+  await expect(page.locator(".story-pin")).toHaveCSS("position", "static");
+  expect(await page.locator("#story").evaluate((e) => e.getBoundingClientRect().height)).toBeLessThan(2800);
+  await expect(page.locator(".pane:not([hidden])")).toHaveCount(4);
+  await expect(page.locator(".sbar").first()).toBeHidden();
 });

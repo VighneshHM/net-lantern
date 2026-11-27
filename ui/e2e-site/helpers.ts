@@ -36,7 +36,8 @@ export async function scrollThrough(page: Page, step = 500) {
 
 /** Clicks the demo button and the three diagnosis chips. */
 export async function pokeDemoAndChips(page: Page) {
-  await page.locator("[data-demo] button").click();
+  const demo = page.locator("[data-demo] button");
+  if (await demo.isVisible()) await demo.click(); // hidden under reduced motion
   for (const name of ["It's slow", "Sites won't load", "Nothing works"]) {
     await page.getByRole("button", { name, exact: true }).click();
   }

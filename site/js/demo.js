@@ -63,7 +63,8 @@ export function init(root = document) {
     },
     { threshold: 0.35 },
   );
-  if (!calm) io.observe(box);
+  if (calm) btn.hidden = true; // nothing to replay: the finished scan is already shown
+  else io.observe(box);
   return () => {
     io.disconnect();
     clearInterval(timer);
