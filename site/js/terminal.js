@@ -48,22 +48,36 @@ export function start(el, reduced) {
     show(termFrame(TERM_LOOP_MS - 1));
     return () => {};
   }
+  // The 60 ms timer runs only while the terminal is on screen and the tab is visible.
   let on = true;
+  let timer = 0;
   let io = null;
+  const t0 = Date.now();
+  const tick = () => show(termFrame((Date.now() - t0) % TERM_LOOP_MS));
+  function sync() {
+    const run = on && !document.hidden;
+    if (run && !timer) {
+      tick();
+      timer = setInterval(tick, 60);
+    } else if (!run && timer) {
+      clearInterval(timer);
+      timer = 0;
+    }
+  }
   if ("IntersectionObserver" in window) {
     io = new IntersectionObserver((entries) => {
       on = entries[0].isIntersecting;
+      sync();
     });
     io.observe(el);
   }
-  const t0 = Date.now();
+  document.addEventListener("visibilitychange", sync);
   show(termFrame(0));
-  const timer = setInterval(() => {
-    if (document.hidden || !on) return;
-    show(termFrame((Date.now() - t0) % TERM_LOOP_MS));
-  }, 60);
+  sync();
   return () => {
     clearInterval(timer);
+    timer = 0;
     if (io) io.disconnect();
+    document.removeEventListener("visibilitychange", sync);
   };
 }

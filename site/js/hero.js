@@ -13,6 +13,7 @@ import {
   inFollowZone,
   labelItems,
   layoutLabels,
+  modelDt,
 } from "./beam.js";
 import { start as startTerminal } from "./terminal.js";
 
@@ -28,16 +29,19 @@ function media(q) {
   return !!(window.matchMedia && window.matchMedia(q).matches);
 }
 
+/** Starts the hero. Returns a teardown that stops every timer, loop, observer and listener. */
 export function init() {
   const sec = document.querySelector("[data-hero-sec]");
-  if (!sec) return;
+  if (!sec) return () => {};
   const reduced = media("(prefers-reduced-motion: reduce)");
+  const stops = [];
   const term = sec.querySelector(".hero-term");
-  if (term) startTerminal(term, reduced);
+  if (term) stops.push(startTerminal(term, reduced));
   const dec = sec.querySelector("[data-decode]");
-  if (dec && !reduced) decode(dec);
+  if (dec && !reduced) stops.push(decode(dec));
   const cv = sec.querySelector("canvas[data-hero]");
-  if (cv && cv.getContext) startCanvas(sec, cv, term, reduced);
+  if (cv && cv.getContext) stops.push(startCanvas(sec, cv, term, reduced));
+  return () => stops.forEach((stop) => stop());
 }
 
 // The headline's second line resolves from random glyphs, left to right, over 1.4 s.
@@ -54,6 +58,7 @@ function decode(el) {
       .join("");
     if (t >= 1) clearInterval(timer);
   }, 45);
+  return () => clearInterval(timer);
 }
 
 function startCanvas(sec, cv, term, reduced) {
@@ -102,7 +107,9 @@ function startCanvas(sec, cv, term, reduced) {
   function setHint() {
     if (hint) hint.textContent = following ? HINT_FOLLOW : touchUI ? HINT_TOUCH : HINT_IDLE;
   }
-  setHint();
+  // Under reduced motion nothing can be aimed, so the hint is hidden; the counter stays.
+  if (reduced && hint) hint.hidden = true;
+  else setHint();
 
   function rr(a, b, c, d, rad) {
     x.beginPath();
@@ -339,7 +346,7 @@ function startCanvas(sec, cv, term, reduced) {
   }
 
   function frame(now) {
-    const dt = last ? Math.min(50, Math.max(0, now - last)) : 16;
+    const dt = last ? modelDt(now - last) : 16;
     last = now;
     state = stepBeam(state, { px, py, lx, ly }, dt);
     draw();
@@ -403,27 +410,49 @@ function startCanvas(sec, cv, term, reduced) {
     else start();
   }
 
+  let gone = false;
+  let ro = null;
+  let io = null;
   resize();
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(resize);
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => {
+      if (!gone) resize();
+    });
+  }
   if ("ResizeObserver" in window) {
-    const ro = new ResizeObserver(resize);
+    ro = new ResizeObserver(resize);
     ro.observe(cv);
     ro.observe(sec);
   } else {
     window.addEventListener("resize", resize);
   }
-  if (reduced) return;
-  cv.addEventListener("pointermove", onMove);
-  cv.addEventListener("pointerdown", onDown);
-  cv.addEventListener("pointerup", onUp);
-  cv.addEventListener("pointercancel", onUp);
-  cv.addEventListener("pointerleave", onLeave);
-  document.addEventListener("visibilitychange", onVis);
-  if ("IntersectionObserver" in window) {
-    new IntersectionObserver((entries) => {
-      heroOn = entries[0].isIntersecting;
-      onVis();
-    }).observe(sec);
+  if (!reduced) {
+    cv.addEventListener("pointermove", onMove);
+    cv.addEventListener("pointerdown", onDown);
+    cv.addEventListener("pointerup", onUp);
+    cv.addEventListener("pointercancel", onUp);
+    cv.addEventListener("pointerleave", onLeave);
+    document.addEventListener("visibilitychange", onVis);
+    if ("IntersectionObserver" in window) {
+      io = new IntersectionObserver((entries) => {
+        heroOn = entries[0].isIntersecting;
+        onVis();
+      });
+      io.observe(sec);
+    }
+    onVis();
   }
-  onVis();
+  return () => {
+    gone = true;
+    stop();
+    if (ro) ro.disconnect();
+    else window.removeEventListener("resize", resize);
+    if (io) io.disconnect();
+    cv.removeEventListener("pointermove", onMove);
+    cv.removeEventListener("pointerdown", onDown);
+    cv.removeEventListener("pointerup", onUp);
+    cv.removeEventListener("pointercancel", onUp);
+    cv.removeEventListener("pointerleave", onLeave);
+    document.removeEventListener("visibilitychange", onVis);
+  };
 }

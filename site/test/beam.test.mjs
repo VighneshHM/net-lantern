@@ -19,6 +19,8 @@ import {
   lampPosition,
   labelSide,
   labelItems,
+  modelDt,
+  TIME_SCALE,
   layoutLabels,
 } from "../js/beam.js";
 
@@ -363,4 +365,17 @@ test("a_flipped_label_crosses_no_more_of_its_own_links", () => {
     );
   });
   assert.ok(flipped >= 3);
+});
+
+test("sixty_hertz_runs_at_the_reference_frame_speed", () => {
+  // The reference adds 16 ms of model time per frame; at 60 Hz a frame is 16.667 ms.
+  assert.ok(Math.abs(TIME_SCALE - 0.96) < 1e-12);
+  assert.ok(Math.abs(modelDt(1000 / 60) - 16) < 1e-9);
+  let s = { t: 0, w: 0, cAng: 0 };
+  for (let i = 0; i < 60; i++) s = stepBeam(s, { px: null, py: null, ...LAMP }, modelDt(1000 / 60));
+  assert.ok(Math.abs(s.t - 960) < 1e-9);
+  assert.ok(Math.abs(beamAngle(s) - sweepAngle(960)) < 1e-12);
+  // A stalled frame is clamped to 50 ms of real time.
+  assert.equal(modelDt(5000), 48);
+  assert.equal(modelDt(-3), 0);
 });

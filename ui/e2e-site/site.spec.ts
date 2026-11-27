@@ -214,6 +214,22 @@ test("cursor_over_the_text_does_not", async ({ page }) => {
   const box = (await page.locator(HERO).boundingBox())!;
   await page.locator("h1").hover();
   await page.mouse.move(box.x + 30, box.y + box.height * 0.95);
+  // Inside the canvas but left of the zone, at (0.15W, 0.5H). The text column covers that point,
+  // so the real mouse lands on the text; a pointer event sent to the canvas itself checks the zone.
+  await page.mouse.move(box.x + box.width * 0.15, box.y + box.height * 0.5);
+  await page.locator(HERO).evaluate((c) => {
+    const r = c.getBoundingClientRect();
+    c.dispatchEvent(
+      new PointerEvent("pointermove", {
+        pointerType: "mouse",
+        clientX: r.left + r.width * 0.15,
+        clientY: r.top + r.height * 0.5,
+        bubbles: true,
+      }),
+    );
+  });
+  await page.waitForTimeout(400);
+  await expect(page.locator(HERO)).toHaveAttribute("data-mode", "sweep");
   // Below the graph, over the hint line.
   await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.95);
   await page.waitForTimeout(500);
@@ -271,7 +287,15 @@ for (const vp of [
     await page.setViewportSize(vp);
     await page.goto("./");
     await heroReady(page);
-    await page.waitForTimeout(1800); // let the entrance animation finish
+    // Let the entrance animations finish (the button shine loops forever, so only "rise").
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((a) => (a as CSSAnimation).animationName === "rise")
+          .map((a) => a.finished),
+      ),
+    );
     const cvl = page.locator(HERO);
     const cv = (await cvl.boundingBox())!;
     const [lx, ly] = (await cvl.getAttribute("data-lamp"))!.split(",").map(Number);
@@ -306,14 +330,31 @@ test("the_terminal_never_changes_size", async ({ page }) => {
   await expect(term).toHaveAttribute("role", "img");
   expect(await term.getAttribute("aria-label")).toBeTruthy();
   const sizes = new Set<string>();
+  const promptStates = new Set<string>();
   for (let i = 0; i < 20; i++) {
-    sizes.add(
-      await term.evaluate((e) => `${(e as HTMLElement).offsetWidth}x${(e as HTMLElement).offsetHeight}`),
-    );
+    const s = await term.evaluate((e) => {
+      const el = e as HTMLElement;
+      const rows = [...el.querySelectorAll<HTMLElement>(".term-row")].map((r) => r.offsetHeight);
+      const cur = el.querySelector<HTMLElement>("[data-t=cur]")!;
+      const prompt = el.querySelector<HTMLElement>("[data-t=prompt]")!;
+      return {
+        size: `${el.offsetWidth}x${el.offsetHeight}`,
+        rows,
+        cur: cur.offsetWidth,
+        prompt: getComputedStyle(prompt).visibility,
+      };
+    });
+    sizes.add(s.size);
+    promptStates.add(s.prompt);
+    // Every row keeps its 22 px and the cursor its 8 px, shown or hidden.
+    expect(s.rows).toEqual([22, 22, 22, 22, 22]);
+    expect(s.cur).toBe(8);
     await page.waitForTimeout(250);
   }
   expect([...sizes]).toHaveLength(1);
   expect([...sizes][0]).toMatch(/x136$/);
+  // The samples cover both the hidden and the shown prompt.
+  expect([...promptStates].sort()).toEqual(["hidden", "visible"]);
   await expect(term).toContainText("netlantern --scan-once");
 });
 
@@ -325,7 +366,13 @@ test("reduced_motion_draws_one_still_hero_frame", async ({ browser }) => {
   });
   const page = await ctx.newPage();
   await page.goto("./");
+  // No decode: the line reads in full from the first moment.
+  expect(await page.locator("[data-decode]").textContent()).toBe("Find what's broken.");
   await heroReady(page);
+  expect(await page.locator("[data-decode]").textContent()).toBe("Find what's broken.");
+  // Nothing to aim, so no aiming hint; the counter stays.
+  await expect(page.locator("[data-hint]")).toBeHidden();
+  await expect(page.locator(".hero-hint")).toContainText(/Problems found \d of 6/);
   const cv = page.locator(HERO);
   const a = await cv.evaluate((c) => (c as HTMLCanvasElement).toDataURL());
   await page.waitForTimeout(500);
