@@ -188,7 +188,7 @@ main:focus {
   position: relative;
   display: flex;
   flex-wrap: wrap;
-  gap: 0 26px;
+  gap: 0 10px;
   flex: 1 1 auto;
 }
 .toplink {
@@ -198,8 +198,11 @@ main:focus {
   font-size: 14px;
   font-weight: 500;
   min-height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   transition: color 0.2s;
 }
 .toplink:hover,
@@ -209,7 +212,7 @@ main:focus {
 .nav-ind {
   position: absolute;
   left: 0;
-  bottom: 8px;
+  top: 0;
   width: 0;
   height: 2px;
   background: var(--accent);
@@ -323,8 +326,13 @@ main {
 .site-footer p {
   margin: 0;
 }
+.site-footer a {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
 
-@media (max-width: 760px) {
+@media (max-width: 759.98px) {
   .hero-temp h1 {
     font-size: 36px;
   }
@@ -357,13 +365,10 @@ main {
   html {
     scroll-behavior: auto;
   }
-  .btn-primary::after {
+  *,
+  *::before,
+  *::after {
     animation: none !important;
-  }
-  .btn,
-  .hdr,
-  .toplink,
-  .nav-ind {
     transition: none !important;
   }
 }

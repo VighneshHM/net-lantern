@@ -25,7 +25,17 @@ export function init() {
   function measure() {
     const m = {};
     for (const [key, el] of byKey) {
-      if (el.offsetWidth) m[key] = { x: el.offsetLeft, w: el.offsetWidth };
+      if (!el.offsetWidth) continue;
+      // The underline sits under the label (inside the padding), 8 px above the link's
+      // bottom edge, on whichever line of a wrapped row the link is on.
+      const cs = getComputedStyle(el);
+      const pl = parseFloat(cs.paddingLeft) || 0;
+      const pr = parseFloat(cs.paddingRight) || 0;
+      m[key] = {
+        x: el.offsetLeft + pl,
+        y: el.offsetTop + el.offsetHeight - 8 - ind.offsetHeight,
+        w: el.offsetWidth - pl - pr,
+      };
     }
     measures = m;
     render();
@@ -37,12 +47,12 @@ export function init() {
     if (target && measures[target]) {
       last = measures[target];
       ind.style.width = `${last.w}px`;
-      ind.style.transform = `translateX(${last.x}px)`;
+      ind.style.transform = `translate(${last.x}px, ${last.y}px)`;
       ind.style.opacity = "1";
     } else {
       if (last) {
         ind.style.width = `${last.w}px`;
-        ind.style.transform = `translateX(${last.x}px)`;
+        ind.style.transform = `translate(${last.x}px, ${last.y}px)`;
       }
       ind.style.opacity = "0";
     }
@@ -64,7 +74,10 @@ export function init() {
   }
   for (const [key, el] of byKey) {
     el.addEventListener("mouseenter", () => setHover(key));
-    el.addEventListener("mouseleave", clearHover);
+    el.addEventListener("mouseleave", () => {
+      // Keep the underline on a link that still has keyboard focus.
+      if (document.activeElement !== el) clearHover();
+    });
     el.addEventListener("focus", () => setHover(key));
     el.addEventListener("blur", clearHover);
     el.addEventListener("click", () => closeMenu());
@@ -109,7 +122,7 @@ export function init() {
   );
   applyScroll();
 
-  // Menu button (under 760 px the CSS hides the links until it is opened).
+  // Menu button (under 760 px, max-width 759.98px, the CSS hides the links until it is opened).
   function closeMenu() {
     hdr.classList.remove("open");
     if (menu) menu.setAttribute("aria-expanded", "false");

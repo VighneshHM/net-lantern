@@ -4,6 +4,7 @@ ui/node_modules
 ui/dist
 ui/test-results
 ui/playwright-report
+ui/playwright-report-site
 ui/tsconfig.tsbuildinfo
 
 /apps/desktop/src-tauri/target/

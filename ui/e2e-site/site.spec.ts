@@ -91,3 +91,55 @@ test("nav_underline_has_no_transition_under_reduced_motion", async ({ browser })
   await expect(ind).toHaveCSS("opacity", "1");
   await ctx.close();
 });
+
+test("nav_underline_follows_the_link_onto_a_wrapped_row", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 800 });
+  await page.goto("./");
+  await page.evaluate(() => document.fonts.ready);
+  // The row fits on one line at 800 px; narrow it so it wraps for sure, then let nav.js re-measure.
+  await page.addStyleTag({ content: ".navrow { flex: 0 1 220px !important; max-width: 220px; }" });
+  await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+  const links = page.locator(".navrow a.toplink");
+  const boxes = await links.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().top));
+  // Hover a link on the first line and one on the last line; the bar sits at each one's bottom edge.
+  const ind = page.locator(".nav-ind");
+  for (const n of [0, boxes.indexOf(Math.max(...boxes))]) {
+    const link = links.nth(n);
+    await link.hover();
+    await expect(ind).toHaveCSS("opacity", "1");
+    await page.waitForTimeout(450);
+    const l = (await link.boundingBox())!;
+    const i = (await ind.boundingBox())!;
+    const bottom = i.y + i.height;
+    expect(bottom).toBeGreaterThan(l.y + l.height - 12);
+    expect(bottom).toBeLessThanOrEqual(l.y + l.height + 0.5);
+    expect(i.x).toBeGreaterThanOrEqual(l.x - 0.5);
+    expect(i.x + i.width).toBeLessThanOrEqual(l.x + l.width + 0.5);
+  }
+});
+
+test("header_and_footer_targets_are_at_least_44px", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("./");
+  await page.evaluate(() => document.fonts.ready);
+  const small = await page.evaluate(() =>
+    [...document.querySelectorAll("header a, header button, footer a, footer button")]
+      .map((e) => ({ text: (e.textContent || "").trim(), r: e.getBoundingClientRect(), nav: e.classList.contains("toplink") }))
+      .filter((x) => x.r.width > 0 && x.r.height > 0)
+      .filter((x) => x.r.height < 44 || (x.nav && x.r.width < 44))
+      .map((x) => `${x.text} ${x.r.width}x${x.r.height}`),
+  );
+  expect(small).toEqual([]);
+});
+
+test("keyboard_focus_keeps_the_underline_after_the_mouse_leaves", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("./");
+  await page.evaluate(() => document.fonts.ready);
+  const faq = page.getByRole("link", { name: "FAQ", exact: true });
+  await faq.focus();
+  await faq.hover();
+  await page.mouse.move(5, 600);
+  await page.waitForTimeout(300);
+  await expect(page.locator(".nav-ind")).toHaveCSS("opacity", "1");
+});
