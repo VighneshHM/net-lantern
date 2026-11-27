@@ -17,6 +17,9 @@ import {
   litAmount,
   lanternSize,
   lampPosition,
+  labelSide,
+  labelItems,
+  layoutLabels,
 } from "../js/beam.js";
 
 const W = 1440;
@@ -267,4 +270,97 @@ test("every_grid_cell_centre_is_lit_during_one_full_sweep", () => {
     }
     assert.equal(lit.size, 70, `only ${lit.size} cells lit with the lamp at y=${ly}`);
   }
+});
+
+// About 6.1 px per character at 11 px IBM Plex Sans 500.
+const measure = (txt) => txt.length * 6.1;
+
+function segHitsBox(a, b, box) {
+  // Liang-Barsky clip of segment a-b against the box.
+  let t0 = 0;
+  let t1 = 1;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  for (const [p, q] of [
+    [-dx, a.x - box.l],
+    [dx, box.r - a.x],
+    [-dy, a.y - box.t],
+    [dy, box.b - a.y],
+  ]) {
+    if (p === 0) {
+      if (q < 0) return false;
+    } else {
+      const r = q / p;
+      if (p < 0) t0 = Math.max(t0, r);
+      else t1 = Math.min(t1, r);
+      if (t0 > t1) return false;
+    }
+  }
+  return true;
+}
+
+test("a_right_label_flips_left_when_it_would_clip", () => {
+  assert.equal(labelSide(300, 10, 60, 390), "right"); // ends at 370, inside 384
+  assert.equal(labelSide(330, 10, 60, 390), "left"); // ends at 400
+  const nodes = createNodes();
+  const items = labelItems(nodes, 390, 300, measure);
+  const moved = (p, i) => p.side !== items[i].side;
+  // Without links to avoid, a clipping right label goes left.
+  const plain = layoutLabels(items, 390);
+  const sideOf = (text) => plain[items.findIndex((it) => it.text === text)].side;
+  assert.equal(sideOf("Speaker"), "left");
+  assert.equal(sideOf("Smart hub"), "left");
+  assert.equal(plain[items.findIndex((it) => it.owner === nodes.infra[3])].side, "left"); // upper Mesh point
+  // With links, each of the three still leaves the right side.
+  const placed = layoutLabels(items, 390, 300, wire(nodes, 390, 300));
+  for (const owner of [nodes.devices[59], nodes.devices[8], nodes.infra[3]]) {
+    const i = items.findIndex((it) => it.owner === owner);
+    assert.ok(moved(placed[i], i), `${items[i].text} stayed on the right`);
+  }
+});
+
+for (const [w, h] of [
+  [390, 300],
+  [760, 640],
+  [1440, 640],
+]) {
+  test(`no_label_is_clipped_or_overlapping_at_${w}`, () => {
+    const nodes = createNodes();
+    const items = labelItems(nodes, w, h, measure);
+    const placed = layoutLabels(items, w, h, wire(nodes, w, h));
+    assert.equal(placed.length, 12);
+    placed.forEach((p, i) => {
+      assert.ok(p.box.l >= 6 - 1e-9 && p.box.r <= w - 6 + 1e-9, `${items[i].text} clipped at ${w}`);
+      placed.forEach((o, j) => {
+        if (j <= i) return;
+        const hit = p.box.l < o.box.r && o.box.l < p.box.r && p.box.t < o.box.b && o.box.t < p.box.b;
+        assert.equal(hit, false, `${items[i].text} overlaps ${items[j].text} at ${w}`);
+      });
+    });
+    if (w >= 1440) assert.ok(placed.every((p, i) => p.side === items[i].side), "nothing flips on wide screens");
+  });
+}
+
+test("a_flipped_label_crosses_no_more_of_its_own_links", () => {
+  const w = 390;
+  const h = 300;
+  const nodes = createNodes();
+  const edges = wire(nodes, w, h);
+  const items = labelItems(nodes, w, h, measure);
+  const placed = layoutLabels(items, w, h, edges);
+  let flipped = 0;
+  items.forEach((it, i) => {
+    if (it.side !== "right" || placed[i].side === "right") return;
+    flipped++;
+    const own = edges.filter((e) => e.a === it.owner || e.b === it.owner);
+    const seg = (e) => [pt(e.a, w, h), pt(e.b, w, h)];
+    const ty = it.y + 0.5;
+    const unflipped = { l: it.x + it.gap, r: it.x + it.gap + it.width, t: ty - 6, b: ty + 6 };
+    const count = (box) => own.filter((e) => segHitsBox(...seg(e), box)).length;
+    assert.ok(
+      count(placed[i].box) <= count(unflipped),
+      `${it.text} moved onto more of its links (${count(placed[i].box)} vs ${count(unflipped)})`,
+    );
+  });
+  assert.ok(flipped >= 3);
 });

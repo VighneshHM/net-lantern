@@ -328,6 +328,152 @@ export function litAmount(node, beam) {
   return Math.max(0, 1 - d / HALF_WIDTH);
 }
 
+// Real time runs at 16/16.667 so 60 Hz matches the reference, which added 16 ms per frame.
+export const TIME_SCALE = 16 / (1000 / 60);
+/** Model milliseconds for a real frame interval (clamped so a stalled tab does not jump). */
+export function modelDt(realMs) {
+  return Math.min(50, Math.max(0, realMs)) * TIME_SCALE;
+}
+
+const EDGE = 6; // keep labels this far inside the canvas
+const LABEL_H = 12;
+
+/** A right-side label flips to the left of its node when it would run past the canvas edge. */
+export function labelSide(x, gap, textWidth, w) {
+  return x + gap + textWidth > w - EDGE ? "left" : "right";
+}
+
+function segHitsBox(ax, ay, bx, by, box) {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const sides = [
+    [-dx, ax - box.l],
+    [dx, box.r - ax],
+    [-dy, ay - box.t],
+    [dy, box.b - ay],
+  ];
+  for (const [p, q] of sides) {
+    if (p === 0) {
+      if (q < 0) return false;
+    } else {
+      const r = q / p;
+      if (p < 0) t0 = Math.max(t0, r);
+      else t1 = Math.min(t1, r);
+      if (t0 > t1) return false;
+    }
+  }
+  return true;
+}
+
+// Where a clipping right label may go, in order of preference: left, nudged up or down a few
+// pixels, then above or below.
+const CANDIDATES = [
+  ["left", 0],
+  ["left", -8],
+  ["left", 8],
+  ["left", -14],
+  ["left", 14],
+  ["above", 0],
+  ["below", 0],
+];
+
+function placeOne(it, side, w) {
+  let tx;
+  let ty = it.y + 0.5;
+  let align;
+  let left;
+  if (side === "right") {
+    tx = it.x + it.gap;
+    align = "left";
+    left = tx;
+  } else if (side === "left") {
+    tx = it.x - it.gap;
+    align = "right";
+    left = tx - it.width;
+  } else {
+    // Above or below. A label moved here from the side clears the node by its side gap.
+    tx = Math.max(EDGE + it.width / 2, Math.min(w - EDGE - it.width / 2, it.x));
+    const g = it.side === side ? it.gap : it.gap + 4;
+    ty = side === "above" ? it.y - g : it.y + g;
+    align = "center";
+    left = tx - it.width / 2;
+  }
+  return { tx, ty, align, side, box: { l: left, r: left + it.width, t: ty - LABEL_H / 2, b: ty + LABEL_H / 2 } };
+}
+
+/**
+ * Places node labels. Each item is { owner, x, y, side, gap, width }: the node, its centre in
+ * pixels, the side ("right", "left", "above" or "below"), the gap from the centre (horizontal
+ * for right and left, vertical for above and below) and the text width. Returns
+ * { tx, ty, align, side, box } per item, for textBaseline "middle".
+ * - A right label that would clip moves to the left (nudged up or down a few pixels if that
+ *   helps), above or below, whichever crosses fewest of the node's own links; ties keep the
+ *   CANDIDATES order. edges (from wire) and h give the crossing count; without them it goes left.
+ * - Centred labels stay inside the canvas.
+ * - A label that still overlaps an earlier one moves the smallest distance up or down that
+ *   clears it.
+ */
+export function layoutLabels(items, w, h = 1, edges = []) {
+  const boxes = [];
+  return items.map((it) => {
+    let p = placeOne(it, it.side, w);
+    if (it.side === "right" && labelSide(it.x, it.gap, it.width, w) === "left") {
+      const own = edges.filter((e) => e.a === it.owner || e.b === it.owner);
+      const hits = (q) =>
+        own.filter((e) => segHitsBox(e.a.x * w, e.a.y * h, e.b.x * w, e.b.y * h, q.box)).length;
+      let best = null;
+      for (const [side, dy] of CANDIDATES) {
+        const q = placeOne(it, side, w);
+        q.ty += dy;
+        q.box.t += dy;
+        q.box.b += dy;
+        const n = hits(q);
+        if (!best || n < best.n) best = { q, n };
+      }
+      p = best.q;
+    }
+    const clear = (dy) =>
+      !boxes.some((o) => p.box.l < o.r && o.l < p.box.r && p.box.t + dy < o.b && o.t < p.box.b + dy);
+    // The smallest shift that clears every earlier label, down before up at equal distance.
+    let shift = 0;
+    for (let k = 1; !clear(shift) && k <= 30; k++) shift = k % 2 ? ((k + 1) / 2) * 2 : -(k / 2) * 2;
+    p.box.t += shift;
+    p.box.b += shift;
+    p.ty += shift;
+    boxes.push(p.box);
+    return p;
+  });
+}
+
+/** The outer ring radius an infrastructure node is drawn with. */
+export function ringRadius(n) {
+  if (n.kind === "ring") return n.r + 2;
+  if (n.kind === "router") return n.r + 4;
+  if (n.kind === "repeater") return n.r + 5;
+  return n.r + 3;
+}
+
+/**
+ * The labels to place, parents first (in device order) then infrastructure, with the reference's
+ * gaps. measure(text) returns the text width in pixels.
+ */
+export function labelItems(nodes, w, h, measure) {
+  const items = [];
+  for (const n of nodes.devices) {
+    if (!n.parent) continue;
+    const gap = n.side === "above" ? n.r + 9 : n.side === "below" ? n.r + 10 : n.r + 6;
+    items.push({ owner: n, text: n.plab, x: n.x * w, y: n.y * h, side: n.side, gap, width: measure(n.plab) });
+  }
+  for (const n of nodes.infra) {
+    const ringR = ringRadius(n);
+    const gap = n.side === "below" ? ringR + 10 : ringR + 5;
+    items.push({ owner: n, text: n.lab, x: n.x * w, y: n.y * h, side: n.side, gap, width: measure(n.lab) });
+  }
+  return items;
+}
+
 export function lanternSize(w) {
   return Math.max(28, Math.min(48, (w * 40) / 1440));
 }

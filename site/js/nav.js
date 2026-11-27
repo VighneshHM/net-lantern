@@ -75,8 +75,9 @@ export function init() {
   for (const [key, el] of byKey) {
     el.addEventListener("mouseenter", () => setHover(key));
     el.addEventListener("mouseleave", () => {
-      // Keep the underline on a link that still has keyboard focus.
-      if (document.activeElement !== el) clearHover();
+      // Keep the underline on a link that has keyboard focus. A mouse click also focuses the
+      // link, but not :focus-visible, so the scroll-spy takes over again once the pointer leaves.
+      if (!el.matches(":focus-visible")) clearHover();
     });
     el.addEventListener("focus", () => setHover(key));
     el.addEventListener("blur", clearHover);

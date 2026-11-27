@@ -152,6 +152,21 @@ test("keyboard_focus_keeps_the_underline_after_the_mouse_leaves", async ({ page 
   await expect(page.locator(".nav-ind")).toHaveCSS("opacity", "1");
 });
 
+test("a_clicked_link_does_not_keep_the_underline", async ({ page }) => {
+  // Covers the hover state after a click: once the pointer leaves a clicked (mouse-focused) link,
+  // the underline goes back to the scroll-spy target. At the top of the page that target is none.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("./");
+  await page.evaluate(() => document.fonts.ready);
+  const faq = page.getByRole("link", { name: "FAQ", exact: true });
+  await faq.click();
+  await expect(faq).toBeFocused();
+  await page.mouse.move(5, 600);
+  // Past the 80 ms leave delay and the 0.2 s fade, so a mid-fade value cannot pass.
+  await page.waitForTimeout(400);
+  expect(await page.locator(".nav-ind").evaluate((e) => getComputedStyle(e).opacity)).toBe("0");
+});
+
 // ---- The lantern beam hero ----
 
 const HERO = "canvas[data-hero]";

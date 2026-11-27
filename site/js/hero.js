@@ -11,6 +11,8 @@ import {
   lanternSize,
   lampPosition,
   inFollowZone,
+  labelItems,
+  layoutLabels,
 } from "./beam.js";
 import { start as startTerminal } from "./terminal.js";
 
@@ -77,7 +79,25 @@ function startCanvas(sec, cv, term, reduced) {
   let heroOn = true;
   let raf = 0;
   let last = 0;
+  let labelAt = new Map();
   const seen = {};
+
+  // Label positions are fixed for a size: right labels that would clip flip left, overlaps move down.
+  function placeLabels() {
+    x.font = LABEL_FONT;
+    const items = labelItems(nodes, W, H, (txt) => x.measureText(txt).width);
+    const placed = layoutLabels(items, W, H, E);
+    labelAt = new Map(items.map((it, i) => [it.owner, placed[i]]));
+  }
+  function drawLabel(n, text, l) {
+    const p = labelAt.get(n);
+    if (!p) return;
+    x.font = LABEL_FONT;
+    x.fillStyle = l > 0 ? "#E6EDF3" : "#93A4B3";
+    x.textAlign = p.align;
+    x.fillText(text, p.tx, p.ty);
+    x.textAlign = "left";
+  }
 
   function setHint() {
     if (hint) hint.textContent = following ? HINT_FOLLOW : touchUI ? HINT_TOUCH : HINT_IDLE;
@@ -187,21 +207,7 @@ function startCanvas(sec, cv, term, reduced) {
       x.arc(X, Y, n.r + (l > 0 ? 1.6 * l : 0), 0, TAU);
       x.fill();
       x.globalAlpha = 1;
-      if (n.parent) {
-        x.font = LABEL_FONT;
-        x.fillStyle = l > 0 ? "#E6EDF3" : "#93A4B3";
-        if (n.side === "above") {
-          x.textAlign = "center";
-          x.fillText(n.plab, X, Y - n.r - 9);
-        } else if (n.side === "below") {
-          x.textAlign = "center";
-          x.fillText(n.plab, X, Y + n.r + 10);
-        } else {
-          x.textAlign = "left";
-          x.fillText(n.plab, X + n.r + 6, Y + 0.5);
-        }
-        x.textAlign = "left";
-      }
+      if (n.parent) drawLabel(n, n.plab, l);
     });
 
     for (const n of I) {
@@ -248,19 +254,7 @@ function startCanvas(sec, cv, term, reduced) {
         x.setLineDash([]);
       }
       x.globalAlpha = 1;
-      x.font = LABEL_FONT;
-      x.fillStyle = l > 0 ? "#E6EDF3" : "#93A4B3";
-      if (n.side === "left") {
-        x.textAlign = "right";
-        x.fillText(n.lab, X - ringR - 5, Y + 0.5);
-      } else if (n.side === "below") {
-        x.textAlign = "center";
-        x.fillText(n.lab, X, Y + ringR + 10);
-      } else {
-        x.textAlign = "left";
-        x.fillText(n.lab, X + ringR + 5, Y + 0.5);
-      }
-      x.textAlign = "left";
+      drawLabel(n, n.lab, l);
     }
 
     // Problem chips.
@@ -340,6 +334,7 @@ function startCanvas(sec, cv, term, reduced) {
     ly = p.y;
     cv.dataset.lamp = `${Math.round(lx * 10) / 10},${Math.round(ly * 10) / 10}`;
     E = wire(nodes, W, H);
+    placeLabels();
     if (!raf) draw();
   }
 
