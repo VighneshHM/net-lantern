@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { collectRequests, noHorizontalScroll } from "./helpers";
+import { collectRequests, heroReady, noHorizontalScroll } from "./helpers";
 
 const ORIGIN = "http://127.0.0.1:47860/";
 
@@ -29,7 +29,15 @@ test("no_third_party_requests", async ({ page }) => {
 test("no_horizontal_scroll_on_a_phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("./");
+  await heroReady(page);
   expect(await noHorizontalScroll(page)).toBe(true);
+  // Stacked: text first, then the 300 px canvas, then the hint line.
+  const text = (await page.locator(".hero-text").boundingBox())!;
+  const cv = (await page.locator("canvas[data-hero]").boundingBox())!;
+  expect(cv.height).toBe(300);
+  expect(cv.y).toBeGreaterThanOrEqual(text.y + text.height);
+  const hint = (await page.locator(".hero-hint").boundingBox())!;
+  expect(hint.y).toBeGreaterThanOrEqual(cv.y + cv.height - 0.5);
 });
 
 test("has_one_h1_and_landmarks", async ({ page }) => {
@@ -142,4 +150,173 @@ test("keyboard_focus_keeps_the_underline_after_the_mouse_leaves", async ({ page 
   await page.mouse.move(5, 600);
   await page.waitForTimeout(300);
   await expect(page.locator(".nav-ind")).toHaveCSS("opacity", "1");
+});
+
+// ---- The lantern beam hero ----
+
+const HERO = "canvas[data-hero]";
+
+test("hero_sweeps_by_default", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("./");
+  await heroReady(page);
+  const cv = page.locator(HERO);
+  await expect(cv).toHaveAttribute("data-mode", "sweep");
+  await expect(cv).toHaveAttribute("aria-hidden", "true");
+  await expect(page.locator(".hero-hint")).toContainText(
+    "Move your cursor over the network to aim the lantern",
+  );
+  await expect(page.locator(".hero-hint")).toContainText(/Problems found \d of 6/);
+  // The beam moves on its own: the canvas changes between two frames.
+  const a = await cv.evaluate((c) => (c as HTMLCanvasElement).toDataURL());
+  await page.waitForTimeout(400);
+  const b = await cv.evaluate((c) => (c as HTMLCanvasElement).toDataURL());
+  expect(a).not.toBe(b);
+  // The sweep finds problems on its own.
+  await expect(cv).not.toHaveAttribute("data-found", "0", { timeout: 9000 });
+  await expect(page.locator("h1")).toContainText("Find what's broken.");
+});
+
+test("cursor_in_the_graph_aims_the_beam", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("./");
+  await heroReady(page);
+  const cv = page.locator(HERO);
+  const box = (await cv.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.3);
+  await page.mouse.move(box.x + box.width * 0.82, box.y + box.height * 0.32);
+  await expect(cv).toHaveAttribute("data-mode", "follow");
+  await expect(page.locator(".hero-hint")).toContainText("The lantern follows your cursor");
+  await expect(cv).toHaveCSS("cursor", "crosshair");
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height + 200);
+  await expect(cv).toHaveAttribute("data-mode", "sweep");
+});
+
+test("cursor_over_the_text_does_not", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("./");
+  await heroReady(page);
+  const box = (await page.locator(HERO).boundingBox())!;
+  await page.locator("h1").hover();
+  await page.mouse.move(box.x + 30, box.y + box.height * 0.95);
+  // Below the graph, over the hint line.
+  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.95);
+  await page.waitForTimeout(500);
+  await expect(page.locator(HERO)).toHaveAttribute("data-mode", "sweep");
+  await expect(page.locator(".hero-hint")).toContainText(
+    "Move your cursor over the network to aim the lantern",
+  );
+});
+
+test("touch_does_not_block_scrolling", async ({ browser }) => {
+  const ctx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    baseURL: "http://127.0.0.1:47860/net-lantern/",
+  });
+  const page = await ctx.newPage();
+  await page.goto("./");
+  await heroReady(page);
+  const cv = page.locator(HERO);
+  await expect(cv).toHaveCSS("touch-action", "pan-y");
+  await expect(page.locator(".hero-hint")).toContainText("Touch the network to aim the lantern");
+  const fire = (type: string) =>
+    cv.evaluate((c, type) => {
+      const r = c.getBoundingClientRect();
+      c.dispatchEvent(
+        new PointerEvent(type, {
+          pointerType: "touch",
+          clientX: r.left + r.width * 0.7,
+          clientY: r.top + r.height * 0.3,
+          bubbles: true,
+        }),
+      );
+    }, type);
+  // A finger passing over the graph without pressing does not take the beam.
+  await fire("pointermove");
+  await page.waitForTimeout(400);
+  await expect(cv).toHaveAttribute("data-mode", "sweep");
+  await fire("pointerdown");
+  await fire("pointermove");
+  await expect(cv).toHaveAttribute("data-mode", "follow");
+  await fire("pointerup");
+  await expect(cv).toHaveAttribute("data-mode", "sweep");
+  // The page still scrolls over the hero.
+  await page.evaluate(() => window.scrollTo(0, 400));
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await ctx.close();
+});
+
+for (const vp of [
+  { width: 1280, height: 720 },
+  { width: 1440, height: 900 },
+]) {
+  test(`the_lantern_does_not_overlap_the_buttons_or_the_terminal_${vp.width}`, async ({ page }) => {
+    await page.setViewportSize(vp);
+    await page.goto("./");
+    await heroReady(page);
+    await page.waitForTimeout(1800); // let the entrance animation finish
+    const cvl = page.locator(HERO);
+    const cv = (await cvl.boundingBox())!;
+    const [lx, ly] = (await cvl.getAttribute("data-lamp"))!.split(",").map(Number);
+    const L = Math.max(28, Math.min(48, (cv.width * 40) / 1440));
+    const r = 0.7 * L; // the halo
+    const lamp = { x: cv.x + lx - r, y: cv.y + ly - r, width: 2 * r, height: 2 * r };
+    const overlaps = (a: typeof lamp, b: typeof lamp) =>
+      a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+    const btns = await page.locator(".hero-btns .btn").all();
+    expect(btns.length).toBe(2);
+    for (const b of [...btns, page.locator(".hero-term")]) {
+      expect(overlaps(lamp, (await b.boundingBox())!)).toBe(false);
+    }
+    const term = (await page.locator(".hero-term").boundingBox())!;
+    expect(lamp.x + lamp.width).toBeLessThanOrEqual(term.x - 15);
+    expect(lamp.x).toBeGreaterThanOrEqual(cv.x);
+    // Level with the terminal's middle.
+    expect(Math.abs(cv.y + ly - (term.y + term.height / 2))).toBeLessThan(2);
+    // Both buttons on one row.
+    const b0 = (await btns[0].boundingBox())!;
+    const b1 = (await btns[1].boundingBox())!;
+    expect(b0.y).toBe(b1.y);
+    expect(b0.height).toBe(44);
+  });
+}
+
+test("the_terminal_never_changes_size", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("./");
+  await heroReady(page);
+  const term = page.locator(".hero-term");
+  await expect(term).toHaveAttribute("role", "img");
+  expect(await term.getAttribute("aria-label")).toBeTruthy();
+  const sizes = new Set<string>();
+  for (let i = 0; i < 20; i++) {
+    sizes.add(
+      await term.evaluate((e) => `${(e as HTMLElement).offsetWidth}x${(e as HTMLElement).offsetHeight}`),
+    );
+    await page.waitForTimeout(250);
+  }
+  expect([...sizes]).toHaveLength(1);
+  expect([...sizes][0]).toMatch(/x136$/);
+  await expect(term).toContainText("netlantern --scan-once");
+});
+
+test("reduced_motion_draws_one_still_hero_frame", async ({ browser }) => {
+  const ctx = await browser.newContext({
+    reducedMotion: "reduce",
+    viewport: { width: 1440, height: 900 },
+    baseURL: "http://127.0.0.1:47860/net-lantern/",
+  });
+  const page = await ctx.newPage();
+  await page.goto("./");
+  await heroReady(page);
+  const cv = page.locator(HERO);
+  const a = await cv.evaluate((c) => (c as HTMLCanvasElement).toDataURL());
+  await page.waitForTimeout(500);
+  const b = await cv.evaluate((c) => (c as HTMLCanvasElement).toDataURL());
+  expect(b).toBe(a);
+  await expect(page.locator(".hero-term")).toContainText("+ 1 new device since your last scan");
+  await expect(page.locator("h1")).toContainText("Find what's broken.");
+  await ctx.close();
 });

@@ -17,3 +17,10 @@ export async function noHorizontalScroll(page: Page): Promise<boolean> {
     () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
   );
 }
+
+/** Waits until the hero canvas has measured its layout (fonts loaded, lamp placed) and settles. */
+export async function heroReady(page: Page) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.locator("canvas[data-hero][data-lamp]").waitFor({ state: "attached" });
+  await page.waitForTimeout(150);
+}
