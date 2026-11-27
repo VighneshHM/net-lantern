@@ -61,6 +61,12 @@ jobs:
       - name: End-to-end demo test
         working-directory: ui
         run: npm run e2e
+      - name: Site unit tests
+        working-directory: ui
+        run: npm run test:site
+      - name: Site end-to-end tests
+        working-directory: ui
+        run: npm run e2e:site
 
       - name: Upload Playwright report
         if: failure()
