@@ -220,6 +220,139 @@
           </div>
         </section>
 
+        <section id="story" data-sec="story" data-story="1" class="wrap story">
+          <div class="story-pin">
+            <div class="story-l">
+              <span class="eyebrow">Scan story</span>
+              <h2>One scan, four steps</h2>
+              <ol class="ssteps">
+                <li class="sstep"><span class="step-n" aria-hidden="true">01</span><div><h3>Discover</h3><p>Ping every address on your network and read the ARP table to see who answers.</p><div class="sbar" aria-hidden="true"><i></i></div></div></li>
+                <li class="sstep"><span class="step-n" aria-hidden="true">02</span><div><h3>Identify</h3><p>Match vendors from MAC addresses and pick up names from mDNS, SSDP and NetBIOS.</p><div class="sbar" aria-hidden="true"><i></i></div></div></li>
+                <li class="sstep"><span class="step-n" aria-hidden="true">03</span><div><h3>Diagnose</h3><p>Check Wi-Fi, router, internet, DNS and a website, and stop at the first failure.</p><div class="sbar" aria-hidden="true"><i></i></div></div></li>
+                <li class="sstep"><span class="step-n" aria-hidden="true">04</span><div><h3>Alert</h3><p>Keep watching. Raise a desktop alert and build an incident timeline.</p><div class="sbar" aria-hidden="true"><i></i></div></div></li>
+              </ol>
+            </div>
+            <div class="stages">
+              <div class="panel hud stage pane" data-pane="1">
+                <div class="pp stage-head"><span class="mono dim">PING SWEEP · 192.168.1.0/24</span><span class="mono neon"><span data-sfound>14</span> <span data-sfound-l>devices answered</span></span></div>
+                <div class="cells pp" aria-hidden="true"><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on hot"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on hot"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on hot"></span><span class="cell on"></span><span class="cell on hot bad"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on hot"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on hot"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on hot"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on hot"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on hot"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on hot"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on hot"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on hot"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on hot"></span><span class="cell on"></span><span class="cell on"></span><span class="cell on hot"></span><span class="cell on"></span><span class="cell on"></span></div>
+                <p class="mono dim pp">Each square is one address. Lit squares answered.</p>
+              </div>
+              <div class="panel hud stage pane" data-pane="2">
+                <span class="mono dim pp">IDENTIFY · MAC VENDOR + mDNS + SSDP + NetBIOS</span>
+                <div class="devrow pp" style="--d:0s"><span class="row-t"><strong>Home Router</strong><span class="mono">50:C7:BF · TP-Link · gateway</span></span><span class="pill s-up"><span class="dot"></span>Router</span></div>
+                <div class="devrow pp" style="--d:.08s"><span class="row-t"><strong>HP-LaserJet-M110w</strong><span class="mono">A0:D3:C1 · HP · _ipp._tcp</span></span><span class="pill s-down"><span class="dot"></span>Printer</span></div>
+                <div class="devrow pp" style="--d:.16s"><span class="row-t"><strong>SAMSUNG-TV-QN65</strong><span class="mono">8C:79:F5 · Samsung · SSDP</span></span><span class="pill s-up"><span class="dot"></span>TV</span></div>
+                <div class="devrow pp" style="--d:.24s"><span class="row-t"><strong>DS220plus</strong><span class="mono">00:11:32 · Synology · _smb._tcp</span></span><span class="pill s-up"><span class="dot"></span>NAS</span></div>
+                <div class="devrow pp" style="--d:.32s"><span class="row-t"><strong>192.168.1.88</strong><span class="mono">24:6F:28 · Espressif · no name yet</span></span><span class="pill s-new"><span class="dot"></span>New</span></div>
+              </div>
+              <div class="panel hud stage pane" data-pane="3">
+                <span class="mono dim pp">TRACE · LAYER BY LAYER</span>
+                <div class="layers"><div class="layer pp" data-s="ok" style="--d:0s"><span class="mono">01</span><strong>Wi-Fi</strong><span class="pill s-up"><span class="dot"></span>Pass</span></div><div class="layer pp" data-s="ok" style="--d:.1s"><span class="mono">02</span><strong>Router</strong><span class="pill s-up"><span class="dot"></span>Pass</span></div><div class="layer pp" data-s="ok" style="--d:.2s"><span class="mono">03</span><strong>Internet</strong><span class="pill s-up"><span class="dot"></span>Pass</span></div><div class="layer pp" data-s="fail" style="--d:.3s"><span class="mono">04</span><strong>DNS</strong><span class="pill s-down"><span class="dot"></span>Failed</span></div><div class="layer pp" data-s="skip" style="--d:.4s"><span class="mono">05</span><strong>Website</strong><span class="pill idle"><span class="dot"></span>Not checked</span></div></div>
+                <div class="verdict-card pp" style="--d:.5s"><strong>DNS is failing</strong><p>The internet is up, but names don't resolve. Try setting DNS to 1.1.1.1.</p></div>
+              </div>
+              <div class="panel hud stage pane" data-pane="4">
+                <span class="mono dim pp">MONITOR · ALERT · INCIDENT</span>
+                <div class="toast pp"><span class="mono dim">Net Lantern · now</span><strong>Printer went offline</strong><span>192.168.1.40 hasn't replied for 2 minutes.</span></div>
+                <ul class="timeline mono">
+                  <li class="pp" style="--d:.15s"><span class="dim">13:57</span> <span class="dim">last reply</span></li>
+                  <li class="pp" style="--d:.3s"><span class="dim">13:59</span> <span class="t-bad">detected</span></li>
+                  <li class="pp" style="--d:.45s"><span class="dim">13:59</span> <span class="t-acc">alerted</span></li>
+                  <li class="pp" style="--d:.6s"><span class="dim">13:59</span> <span class="t-warn">affected: printing only</span></li>
+                  <li class="pp" style="--d:.75s"><span class="dim">14:09</span> <span class="t-ok">recovered</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="demo" data-sec="demo" class="wrap block demo-sec">
+          <div class="demo-grid">
+            <div class="rv rv-l head head-l demo-copy">
+              <span class="eyebrow">Live demo</span>
+              <h2>Watch a scan sweep the network</h2>
+              <p class="lead">Devices appear as Net Lantern finds them, with their name, vendor and status. Unnamed ones show their own name or address until you rename them.</p>
+              <ol class="dsteps mono">
+                <li><span class="acc">01</span> ping every address</li>
+                <li><span class="acc">02</span> read the ARP table</li>
+                <li><span class="acc">03</span> listen for mDNS, SSDP and NetBIOS</li>
+                <li><span class="acc">04</span> match vendors from MAC addresses</li>
+              </ol>
+            </div>
+            <div class="panel hud rv rv-s demo" data-demo aria-label="Demo scan">
+              <div class="demo-top">
+                <div>
+                  <div class="mono dim sm">Home-WiFi-5G · 192.168.1.0/24</div>
+                  <div class="demo-h" data-dhead>6 devices found · 1 new</div>
+                </div>
+                <button type="button" class="btn btn-ghost">Run demo scan</button>
+              </div>
+              <p class="sr" aria-live="polite" data-dsay></p>
+              <div class="bar" aria-hidden="true"><i data-dbar style="width:100%"></i></div>
+              <div class="demo-body">
+                <svg class="radar" viewBox="0 0 200 200" aria-hidden="true" focusable="false">
+                  <circle class="rg" cx="100" cy="100" r="33"/><circle class="rg" cx="100" cy="100" r="66"/><circle class="rg" cx="100" cy="100" r="99"/>
+                  <path class="rg" d="M100 1V199M1 100H199"/>
+                  <g class="sweep"><path d="M100 100L199 100A99 99 0 0 0 188 56Z" fill-opacity=".34"/><path d="M100 100L188 56A99 99 0 0 0 167 28Z" fill-opacity=".18"/><path d="M100 100L167 28A99 99 0 0 0 137 10Z" fill-opacity=".08"/></g>
+                  <g class="bl lit" data-blip style="color:#56d364"><circle class="bp" cx="100" cy="100" r="7"/><circle cx="100" cy="100" r="4" fill="currentColor"/></g>
+                  <g class="bl lit" data-blip style="color:#56d364"><circle class="bp" cx="144" cy="56" r="7"/><circle cx="144" cy="56" r="4" fill="currentColor"/></g>
+                  <g class="bl lit" data-blip style="color:#56d364"><circle class="bp" cx="56" cy="52" r="7"/><circle cx="56" cy="52" r="4" fill="currentColor"/></g>
+                  <g class="bl lit" data-blip style="color:#ff7b72"><circle class="bp" cx="160" cy="132" r="7"/><circle cx="160" cy="132" r="4" fill="currentColor"/></g>
+                  <g class="bl lit" data-blip style="color:#56d364"><circle class="bp" cx="48" cy="140" r="7"/><circle cx="48" cy="140" r="4" fill="currentColor"/></g>
+                  <g class="bl lit" data-blip style="color:#46c2e8"><circle class="bp" cx="116" cy="168" r="7"/><circle cx="116" cy="168" r="4" fill="currentColor"/></g>
+                </svg>
+                <div class="devlist">
+                  <div class="devrow" data-row><span class="row-t"><strong>Home Router</strong><span class="mono">192.168.1.1 · TP-Link</span></span><span class="pill s-up"><span class="dot"></span>2 ms</span></div>
+                  <div class="devrow" data-row><span class="row-t"><strong>My Laptop</strong><span class="mono">192.168.1.23 · this device</span></span><span class="pill s-up"><span class="dot"></span>Online</span></div>
+                  <div class="devrow" data-row><span class="row-t"><strong>My Phone</strong><span class="mono">192.168.1.31 · Google</span></span><span class="pill s-up"><span class="dot"></span>Online</span></div>
+                  <div class="devrow" data-row><span class="row-t"><strong>Printer</strong><span class="mono">192.168.1.40 · HP</span></span><span class="pill s-down"><span class="dot"></span>Offline</span></div>
+                  <div class="devrow" data-row><span class="row-t"><strong>SAMSUNG-TV-QN65</strong><span class="mono">192.168.1.52 · Samsung</span></span><span class="pill s-up"><span class="dot"></span>Online</span></div>
+                  <div class="devrow" data-row><span class="row-t"><strong>192.168.1.88</strong><span class="mono">Espressif · no name yet</span></span><span class="pill s-new"><span class="dot"></span>New</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="diagnose" data-sec="diagnose" class="wrap block diag-sec">
+          <div class="panel hud rv rv-s diag" data-diag>
+            <div class="diag-top">
+              <div class="head head-l">
+                <span class="eyebrow">When something breaks</span>
+                <h2>“The internet is down.” Net Lantern traces where.</h2>
+              </div>
+              <div class="chips" role="group" aria-label="Example problem">
+                <button type="button" class="chip" data-case="slow" aria-pressed="false">It's slow</button>
+                <button type="button" class="chip" data-case="dns" aria-pressed="true">Sites won't load</button>
+                <button type="button" class="chip" data-case="provider" aria-pressed="false">Nothing works</button>
+              </div>
+            </div>
+            <div>
+              <div class="dtrack" aria-hidden="true"><span class="dline"></span><span class="dpacket" data-packet data-s="fail" style="left:70%"></span></div>
+              <div class="layers"><div class="layer" data-layer data-s="ok"><span class="mono">01</span><strong>Wi-Fi link</strong><span class="pill s-up"><span class="dot"></span><span>Pass</span></span></div><div class="layer" data-layer data-s="ok"><span class="mono">02</span><strong>Router</strong><span class="pill s-up"><span class="dot"></span><span>Pass</span></span></div><div class="layer" data-layer data-s="ok"><span class="mono">03</span><strong>Internet</strong><span class="pill s-up"><span class="dot"></span><span>Pass</span></span></div><div class="layer" data-layer data-s="fail"><span class="mono">04</span><strong>DNS</strong><span class="pill s-down"><span class="dot"></span><span>Failed</span></span></div><div class="layer" data-layer data-s="skip"><span class="mono">05</span><strong>Website</strong><span class="pill idle"><span class="dot"></span><span>Not checked</span></span></div></div>
+            </div>
+            <p class="sr" aria-live="polite" data-dsay></p>
+            <div class="verdicts">
+              <div class="verdict" data-verdict="slow" hidden>
+                <div class="v-main"><strong>Slow because of weak Wi-Fi</strong><p>Your signal is -82 dBm, so packets are lost before they reach the router, and everything after it slows down.</p></div>
+                <div class="v-fix"><span class="mono dim sm">TRY THIS</span><span>Move closer to the router, switch to 5 GHz, or add a mesh point.</span></div>
+              </div>
+              <div class="verdict" data-verdict="dns">
+                <div class="v-main"><strong>DNS is failing</strong><p>You reach the internet (1.1.1.1 answered in 19 ms), but names don't resolve, so websites look down even though the internet is up.</p></div>
+                <div class="v-fix"><span class="mono dim sm">TRY THIS</span><span>Restart the router, or set this laptop's DNS to 1.1.1.1.</span></div>
+              </div>
+              <div class="verdict" data-verdict="provider" hidden>
+                <div class="v-main"><strong>Your internet connection is down</strong><p>Your Wi-Fi and router are fine, but nothing gets past the router. The problem is between your router and your provider.</p></div>
+                <div class="v-fix"><span class="mono dim sm">TRY THIS</span><span>Check the modem lights, restart the modem, or check your provider's outage page.</span></div>
+              </div>
+              <div class="verdict" data-verdict="tracing" hidden>
+                <div class="v-main"><strong>Tracing the path…</strong><p>Checking each layer in order, from your Wi-Fi out to the website.</p></div>
+                <div class="v-fix"><span class="mono dim sm">TRY THIS</span><span>Wait for the trace to finish.</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <section id="how" data-sec="how" class="wrap block">
           <div class="rv head head-l">
             <span class="eyebrow">How it works</span>

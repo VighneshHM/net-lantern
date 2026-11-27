@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { collectRequests, heroReady, noHorizontalScroll } from "./helpers";
+import { expect, test, type Page } from "@playwright/test";
+import { collectRequests, heroReady, noHorizontalScroll, pokeDemoAndChips, scrollThrough } from "./helpers";
 
 const ORIGIN = "http://127.0.0.1:47860/";
 
@@ -21,6 +21,9 @@ test("no_third_party_requests", async ({ page }) => {
   const { requests } = collectRequests(page);
   await page.goto("./");
   await page.waitForLoadState("networkidle");
+  await scrollThrough(page);
+  await pokeDemoAndChips(page);
+  await page.waitForLoadState("networkidle");
   expect(requests.length).toBeGreaterThan(0);
   const outside = requests.filter((r) => !r.url.startsWith(ORIGIN));
   expect(outside).toEqual([]);
@@ -38,6 +41,11 @@ test("no_horizontal_scroll_on_a_phone", async ({ page }) => {
   expect(cv.y).toBeGreaterThanOrEqual(text.y + text.height);
   const hint = (await page.locator(".hero-hint").boundingBox())!;
   expect(hint.y).toBeGreaterThanOrEqual(cv.y + cv.height - 0.5);
+  // Still no sideways scroll after passing every section and using the demo and the chips.
+  await scrollThrough(page, 400);
+  await pokeDemoAndChips(page);
+  await page.waitForTimeout(3500);
+  expect(await noHorizontalScroll(page)).toBe(true);
 });
 
 test("has_one_h1_and_landmarks", async ({ page }) => {
@@ -486,4 +494,228 @@ test("ticker_is_duplicated_for_a_seamless_loop_and_hidden_from_readers", async (
   await expect(t.locator("[aria-hidden=true] ")).not.toHaveCount(0);
   await expect(t.locator(".ticker-track > span")).toHaveCount(16);
   await expect(t.locator(".ticker-track > span[aria-hidden=true]")).toHaveCount(8);
+});
+
+// ---- Scan story, live demo and diagnosis ----
+
+const rowsShown = (page: Page) => page.locator("[data-row]:not([hidden])");
+
+test("demo_runs_when_scrolled_in", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("./");
+  const btn = page.locator("[data-demo] button");
+  await expect(btn).toHaveText("Run demo scan");
+  await page.locator("#demo").scrollIntoViewIfNeeded();
+  await expect(btn).toHaveText("Scanning…");
+  await expect(btn).toBeEnabled(); // stays focusable while it runs
+  await expect(page.locator("[data-dhead]")).toContainText(/Scanning… \d found/);
+  await expect(rowsShown(page)).toHaveCount(6, { timeout: 5000 });
+  await expect(page.locator("[data-dhead]")).toHaveText("6 devices found · 1 new");
+  await expect(btn).toHaveText("Run demo scan");
+  // The radar is decoration; only the quiet live region speaks, once at the end.
+  await expect(page.locator(".radar")).toHaveAttribute("aria-hidden", "true");
+  await expect(page.locator("[data-demo] [aria-live=polite]")).toHaveText("6 devices found · 1 new");
+  expect(await page.locator(".devlist").getAttribute("aria-live")).toBeNull();
+  // The button replays it.
+  await btn.click();
+  await expect(btn).toHaveText("Scanning…");
+  await expect(rowsShown(page)).toHaveCount(6, { timeout: 5000 });
+  await expect(btn).toHaveText("Run demo scan");
+});
+
+test("demo_ignores_clicks_while_it_runs", async ({ page }) => {
+  await page.goto("./");
+  await page.locator("#demo").scrollIntoViewIfNeeded();
+  const btn = page.locator("[data-demo] button");
+  await expect(btn).toHaveText("Scanning…");
+  await page.waitForTimeout(1200);
+  const before = await rowsShown(page).count();
+  expect(before).toBeGreaterThanOrEqual(1);
+  await btn.click(); // must not restart
+  expect(await rowsShown(page).count()).toBeGreaterThanOrEqual(before);
+});
+
+test("nav_underline_follows_the_scroll_between_features_and_diagnosis", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("./");
+  await page.evaluate(() => document.fonts.ready);
+  const top = (id: string) =>
+    page.evaluate((i) => document.getElementById(i)!.getBoundingClientRect().top + window.scrollY, id);
+  const from = (await top("features")) - 80;
+  const to = (await top("diagnose")) + 60;
+  const ind = page.locator(".nav-ind");
+  const seen: string[] = [];
+  for (let y = from; y <= to; y += 250) {
+    await page.evaluate((t) => window.scrollTo({ top: t, behavior: "instant" }), y);
+    await page.waitForTimeout(350);
+    await expect(ind).toHaveCSS("opacity", "1");
+    const on = await page.locator(".toplink.on").allTextContents();
+    expect(on.length).toBe(1);
+    if (seen[seen.length - 1] !== on[0]) seen.push(on[0]);
+  }
+  // Features, then the story keeps Features, then Live demo, then Diagnosis, in this order.
+  expect(seen).toEqual(["Features", "Live demo", "Diagnosis"]);
+});
+
+test("diagnosis_chips_change_the_verdict", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("./");
+  const chip = (n: string) => page.getByRole("button", { name: n, exact: true });
+  const verdict = page.locator("[data-verdict]:not([hidden])");
+  await expect(chip("Sites won't load")).toHaveAttribute("aria-pressed", "true");
+  await expect(chip("Nothing works")).toHaveAttribute("aria-pressed", "false");
+  await expect(verdict).toContainText("DNS is failing");
+  await chip("Nothing works").click();
+  await expect(verdict).toContainText("Tracing the path…");
+  await expect(verdict).toContainText("Your internet connection is down", { timeout: 4000 });
+  await expect(chip("Nothing works")).toHaveAttribute("aria-pressed", "true");
+  await expect(chip("Sites won't load")).toHaveAttribute("aria-pressed", "false");
+  expect(await page.locator("[data-layer] .pill").allTextContents()).toEqual([
+    "Pass",
+    "Pass",
+    "Failed",
+    "Not checked",
+    "Not checked",
+  ]);
+  await chip("It's slow").click();
+  await expect(verdict).toContainText("Slow because of weak Wi-Fi", { timeout: 4000 });
+  expect(await page.locator("[data-layer] .pill").allTextContents()).toEqual(["Slow", "Pass", "Pass", "Pass", "Pass"]);
+  await expect(page.locator("[data-diag] [aria-live=polite]")).toHaveText("Slow because of weak Wi-Fi");
+});
+
+test("diagnosis_traces_when_scrolled_in", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("./");
+  await page.locator("#diagnose").scrollIntoViewIfNeeded();
+  await expect(page.locator("[data-verdict]:not([hidden])")).toContainText("Tracing the path…");
+  await expect(page.locator("[data-layer] .pill").nth(0)).toHaveText("Tracing");
+  await expect(page.locator("[data-verdict]:not([hidden])")).toContainText("DNS is failing", { timeout: 4000 });
+  expect(await page.locator("[data-layer] .pill").allTextContents()).toEqual([
+    "Pass",
+    "Pass",
+    "Pass",
+    "Failed",
+    "Not checked",
+  ]);
+});
+
+test("story_steps_follow_scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("./");
+  const sec = page.locator("#story");
+  await expect(sec).toHaveClass(/story-on/);
+  await expect(sec).toHaveCSS("height", "2800px");
+  await expect(page.locator(".story-pin")).toHaveCSS("position", "sticky");
+  await expect(page.locator(".story-pin")).toHaveCSS("top", "96px");
+  const goTo = async (p: number) => {
+    const y = await page.evaluate((p) => {
+      const r = document.getElementById("story")!.getBoundingClientRect();
+      return r.top + window.scrollY + p * (r.height - window.innerHeight);
+    }, p);
+    await page.evaluate((t) => window.scrollTo({ top: t, behavior: "instant" }), y);
+  };
+  const active = page.locator(".sstep.on");
+  await goTo(0.05);
+  await expect(active).toContainText("Discover");
+  await expect(page.locator(".pane:not([hidden])")).toHaveCount(1);
+  await expect(page.locator("[data-sfound]")).not.toHaveText("14");
+  await goTo(0.249);
+  await expect(page.locator("[data-sfound]")).toHaveText("14");
+  await goTo(0.4);
+  await expect(active).toContainText("Identify");
+  await expect(page.locator(".pane:not([hidden]) .devrow")).toHaveCount(5);
+  await goTo(0.6);
+  await expect(active).toContainText("Diagnose");
+  await expect(active).toHaveAttribute("aria-current", "step");
+  await expect(page.locator(".pane:not([hidden]) .layer")).toHaveCount(5);
+  await expect(page.locator(".pane:not([hidden])")).toContainText("DNS is failing");
+  await goTo(0.9);
+  await expect(active).toContainText("Alert");
+  await expect(page.locator(".pane:not([hidden])")).toContainText("Printer went offline");
+  await expect(page.locator(".pane:not([hidden])")).toContainText("affected: printing only");
+  // Inactive steps are dimmed.
+  const first = page.locator(".sstep:not(.on)").first();
+  await expect.poll(() => first.evaluate((e) => getComputedStyle(e).opacity)).toBe("0.45");
+});
+
+test("story_is_stacked_on_a_phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("./");
+  await expect(page.locator("#story")).not.toHaveClass(/story-on/);
+  expect(await page.locator("#story").evaluate((e) => e.getBoundingClientRect().height)).toBeLessThan(2800);
+  await expect(page.locator(".story-pin")).toHaveCSS("position", "static");
+  await expect(page.locator(".pane:not([hidden])")).toHaveCount(4);
+  const ys = await page.locator(".pane").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().top));
+  expect([...ys].sort((a, b) => a - b)).toEqual(ys);
+  await expect(page.locator(".sbar").first()).toBeHidden();
+});
+
+test("scan_sections_read_in_full_without_javascript", async ({ browser }) => {
+  const ctx = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  await page.goto("./");
+  await expect(page.locator(".pane")).toHaveCount(4);
+  for (const p of await page.locator(".pane").all()) await expect(p).toBeVisible();
+  await expect(page.getByRole("heading", { name: "One scan, four steps" })).toBeVisible();
+  await expect(page.locator("[data-sfound]")).toHaveText("14");
+  await expect(rowsShown(page)).toHaveCount(6);
+  await expect(page.locator("[data-dhead]")).toHaveText("6 devices found · 1 new");
+  await expect(page.locator("[data-verdict]:not([hidden])")).toHaveCount(1);
+  await expect(page.locator("[data-verdict]:not([hidden])")).toContainText("DNS is failing");
+  expect(await page.locator("[data-layer] .pill").allTextContents()).toEqual([
+    "Pass",
+    "Pass",
+    "Pass",
+    "Failed",
+    "Not checked",
+  ]);
+  await expect(page.getByRole("button", { name: "Sites won't load" })).toHaveAttribute("aria-pressed", "true");
+  await ctx.close();
+});
+
+test("reduced_motion_shows_end_states", async ({ browser }) => {
+  const ctx = await browser.newContext({
+    reducedMotion: "reduce",
+    viewport: { width: 1280, height: 800 },
+    baseURL: "http://127.0.0.1:47860/net-lantern/",
+  });
+  // Count the frames, intervals and timeouts that the three scan modules ask for (the hero and the
+  // terminal have their own checks), told apart by the script that made the call.
+  await ctx.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown> & { __calls: string[] };
+    w.__calls = [];
+    for (const name of ["requestAnimationFrame", "setInterval", "setTimeout"]) {
+      const orig = (w[name] as (...a: unknown[]) => unknown).bind(window);
+      w[name] = (...a: unknown[]) => {
+        if (/\/js\/(demo|diagnose|story)\.js/.test(new Error().stack || "")) w.__calls.push(name);
+        return orig(...a);
+      };
+    }
+  });
+  const page = await ctx.newPage();
+  await page.goto("./");
+  await expect(page.locator("canvas[data-hero]")).toHaveAttribute("data-mode", "sweep");
+  await expect(page.locator("#story")).not.toHaveClass(/story-on/);
+  await expect(page.locator(".pane:not([hidden])")).toHaveCount(4);
+  await scrollThrough(page, 400);
+  await page.locator("#demo").scrollIntoViewIfNeeded();
+  await expect(rowsShown(page)).toHaveCount(6);
+  await expect(page.locator("[data-dhead]")).toHaveText("6 devices found · 1 new");
+  await expect(page.locator("[data-demo] button")).toHaveText("Run demo scan");
+  await page.locator("#diagnose").scrollIntoViewIfNeeded();
+  await expect(page.locator("[data-verdict]:not([hidden])")).toContainText("DNS is failing");
+  // Using the controls shows the end state at once, still with no timer.
+  await pokeDemoAndChips(page);
+  await expect(page.locator("[data-verdict]:not([hidden])")).toContainText("Your internet connection is down");
+  expect(await page.locator("[data-layer] .pill").allTextContents()).toEqual([
+    "Pass",
+    "Pass",
+    "Failed",
+    "Not checked",
+    "Not checked",
+  ]);
+  await expect(rowsShown(page)).toHaveCount(6);
+  await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)).toEqual([]);
+  await ctx.close();
 });

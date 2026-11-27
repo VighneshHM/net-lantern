@@ -24,3 +24,20 @@ export async function heroReady(page: Page) {
   await page.locator("canvas[data-hero][data-lamp]").waitFor({ state: "attached" });
   await page.waitForTimeout(150);
 }
+
+/** Scrolls from the top to the bottom in steps (instant jumps), so every scroll-driven section runs. */
+export async function scrollThrough(page: Page, step = 500) {
+  const h = await page.evaluate(() => document.documentElement.scrollHeight);
+  for (let y = 0; y <= h; y += step) {
+    await page.evaluate((top) => window.scrollTo({ top, behavior: "instant" }), y);
+    await page.waitForTimeout(30);
+  }
+}
+
+/** Clicks the demo button and the three diagnosis chips. */
+export async function pokeDemoAndChips(page: Page) {
+  await page.locator("[data-demo] button").click();
+  for (const name of ["It's slow", "Sites won't load", "Nothing works"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+  }
+}
