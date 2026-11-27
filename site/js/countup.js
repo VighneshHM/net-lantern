@@ -15,20 +15,20 @@ export function init(root = document) {
   const show = (el, v) => {
     el.textContent = v + (el.dataset.suffix || "");
   };
-  let raf = 0;
-  const running = new Set();
+  const frames = new Map(); // one pending animation frame per element
+  let stopped = false;
   els.forEach((el) => show(el, 0));
 
   function run(el) {
     const target = Number(el.dataset.count);
     const start = performance.now();
-    running.add(el);
     const tick = (now) => {
+      if (stopped) return;
       show(el, countValue(target, now - start));
-      if (now - start < 1200) raf = requestAnimationFrame(tick);
-      else running.delete(el);
+      if (now - start < 1200) frames.set(el, requestAnimationFrame(tick));
+      else frames.delete(el);
     };
-    raf = requestAnimationFrame(tick);
+    frames.set(el, requestAnimationFrame(tick));
   }
 
   const io = new IntersectionObserver((entries) => {
@@ -42,7 +42,9 @@ export function init(root = document) {
 
   return () => {
     io.disconnect();
-    cancelAnimationFrame(raf);
+    stopped = true;
+    frames.forEach((id) => cancelAnimationFrame(id));
+    frames.clear();
     els.forEach((el) => show(el, Number(el.dataset.count)));
   };
 }

@@ -417,6 +417,20 @@ test("audience_tabs_switch_with_the_keyboard", async ({ page }) => {
   await expect(tabs.nth(0)).toBeFocused();
 });
 
+test("audience_tabs_ignore_modified_arrows_and_panels_are_focusable", async ({ page }) => {
+  await page.goto("./");
+  const tabs = page.getByRole("tab");
+  await tabs.nth(0).focus();
+  for (const combo of ["Alt+ArrowRight", "Control+ArrowRight", "Shift+End", "Meta+Home"]) {
+    await page.keyboard.press(combo);
+    await expect(tabs.nth(0)).toBeFocused();
+    await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true");
+  }
+  await expect(page.getByRole("tabpanel")).toHaveAttribute("tabindex", "0");
+  await page.getByRole("tabpanel").focus();
+  await expect(page.getByRole("tabpanel")).toBeFocused();
+});
+
 test("page_reads_without_javascript", async ({ browser }) => {
   const ctx = await browser.newContext({ javaScriptEnabled: false });
   const page = await ctx.newPage();
@@ -430,8 +444,7 @@ test("page_reads_without_javascript", async ({ browser }) => {
   ]) {
     await expect(page.getByRole("heading", { name })).toBeVisible();
   }
-  const facts = page.getByLabel("Facts");
-  for (const n of ["0", "1", "5", "100%"]) await expect(facts).toContainText(n);
+  await expect(page.locator(".fact-n")).toHaveText(["0", "1", "5", "100%"]);
   await expect(page.getByText("Find the lag before the match")).toBeVisible();
   await expect(page.getByText("See networking concepts live")).toBeVisible();
   await ctx.close();
@@ -439,11 +452,16 @@ test("page_reads_without_javascript", async ({ browser }) => {
 
 test("facts_count_up_to_their_final_numbers", async ({ page }) => {
   await page.goto("./");
-  await page.locator("[data-count]").first().scrollIntoViewIfNeeded();
   await page.locator("section[aria-label=Facts]").scrollIntoViewIfNeeded();
-  await page.waitForTimeout(1600);
-  const nums = await page.locator("[data-count]").allTextContents();
-  expect(nums).toEqual(["0", "1", "5", "100%"]);
+  await expect(page.locator("[data-count]")).toHaveText(["0", "1", "5", "100%"], { timeout: 5000 });
+});
+
+test("reveal_content_becomes_visible_after_scrolling", async ({ page }) => {
+  await page.goto("./");
+  await expect(page.locator("html.rv-armed")).toHaveCount(1);
+  const head = page.locator("#features .rv").first();
+  await head.scrollIntoViewIfNeeded();
+  await expect.poll(() => head.evaluate((e) => getComputedStyle(e).opacity), { timeout: 5000 }).toBe("1");
 });
 
 test("sections_show_final_state_under_reduced_motion", async ({ browser }) => {
@@ -451,7 +469,11 @@ test("sections_show_final_state_under_reduced_motion", async ({ browser }) => {
   const page = await ctx.newPage();
   await page.goto("./");
   await expect(page.locator("html.rv-armed")).toHaveCount(0);
-  await expect(page.locator(".rv.hide")).toHaveCount(0);
+  const opacities = await page
+    .locator(".rv")
+    .evaluateAll((els) => els.map((e) => getComputedStyle(e).opacity));
+  expect(opacities.length).toBeGreaterThan(0);
+  expect(opacities.every((o) => o === "1")).toBe(true);
   const dur = await page.locator(".ticker-track").evaluate((e) => getComputedStyle(e).animationName);
   expect(dur).toBe("none");
   await ctx.close();

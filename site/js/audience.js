@@ -26,6 +26,7 @@ export function init(root = document) {
   tabs.forEach((t, i) => {
     t.addEventListener("click", () => select(i, false));
     t.addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return; // leave browser shortcuts alone
       const j = nextTab(i, e.key, tabs.length);
       if (j === i && !["Home", "End", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
       e.preventDefault();
