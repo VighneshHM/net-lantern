@@ -8,7 +8,7 @@
 
 **Tech Stack:** HTML5, CSS (custom properties), vanilla ES modules, Canvas 2D, Node 22+ built-in test runner, Playwright (from `ui/`), GitHub Actions Pages (`actions/upload-pages-artifact`, `actions/deploy-pages`).
 
-**Spec:** `docs/superpowers/specs/2026-10-31-netlantern-design.md` (§9 "Landing page", §2.1, §6.2, §6.3, §6.6, §6.9, §6.11, §10.1, §12 phase 7, §14 deferred palette and background choices). Design source: the "Final mix" landing board (LandingMixCyan) in the mockup artifact linked in the spec. Its section-by-section summary, with copy, is in the controller's scratchpad and is restated where needed below.
+**Spec:** `docs/superpowers/specs/2026-10-31-netlantern-design.md` (§9 "Landing page", §2.1, §6.2, §6.3, §6.6, §6.9, §6.11, §10.1, §12 phase 7, §14 deferred palette and background choices). Design reference: `docs/design/landing-final.dc.html` is the author-approved page (a copy of the mockup board "Landing page · final", version 41). Where this plan and the reference differ in look or behaviour, the reference wins, except for the copy, where this plan wins. Original source: the "Final mix" landing board (LandingMixCyan) in the mockup artifact linked in the spec. Its section-by-section summary, with copy, is in the controller's scratchpad and is restated where needed below.
 
 ## Global Constraints
 
@@ -22,7 +22,7 @@
   - accent (cyan) `#46C2E8`, text on accent `#04141B`;
   - ok `#56D364`, warn `#E3B341`, bad `#FF7B72`;
   - hero only: node `#3DDC84`, link `#46C2E8`, problem `#FF5C5C`, beam `#F59E0B`.
-- **Logo:** `apps/desktop/icons/netlantern.svg`, copied to `site/img/logo.svg`. The favicon is `site/img/favicon.svg`, a copy of `apps/desktop/icons/netlantern-small.svg`.
+- **Logo:** the nav shows `apps/desktop/icons/netlantern-small.svg` inline at 34 px next to the wordmark "Net Lantern". Rename its `id="beam"` clip path to `nl-beam` and drop its `<title>`; the image is `aria-hidden`. `apps/desktop/icons/netlantern.svg` is copied to `site/img/logo.svg`, and the favicon `site/img/favicon.svg` is a copy of `netlantern-small.svg`.
 - **Copy must match the built product.** These mockup claims are false and must not appear:
   - "open source": there is no licence. The footer says "All rights reserved".
   - "Deep scan needs admin rights" or "raw packets": the deep scan needs no admin. It is opt-in per network and connects to 100 common ports, reads banners and guesses the OS.
@@ -60,7 +60,13 @@
 - Create: `site/css/tokens.css`, `site/css/site.css`
 - Create: `site/fonts/` (5 woff2 files plus `OFL.txt`), `site/img/logo.svg`, `site/img/favicon.svg`
 - Create: `site/js/main.js` (imports each section module's `init()` when it exists; Task 1 has only `nav.js`)
-- Create: `site/js/nav.js` (sticky header turning solid after 16 px of scroll, scroll-spy underline on the current section link, and on screens under 760 px a menu button that opens the links)
+- Create: `site/js/nav.js`:
+  - the sticky header turns solid after 16 px of scroll, with a 2 px cyan scroll-progress bar under it;
+  - ONE sliding underline (2 px, `#46C2E8`) sits under the link row and animates its `transform` and `width` (`.32s cubic-bezier(.2,.8,.2,1)`) to the target link. The target is the hovered or focused link, otherwise the scroll-spy link, otherwise it fades out;
+  - the scroll-spy uses an `IntersectionObserver` with `rootMargin: "-45% 0px -50% 0px"`. Sections without a nav link (scan story, how it works, who it's for) keep the previous link lit, so the underline never disappears between two links; only the hero and "the problem" section clear it;
+  - it re-measures on resize and once fonts load. Under reduced motion it has no transition, and the scroll-spy still works;
+  - on screens under 760 px, a menu button opens the links;
+  - port the behaviour from the reference (`measureNav`, `observeSections`).
 - Create: `site/scripts/serve.mjs`, a static server on `node:http` with no dependencies. It takes `--port` (default 47860) and `--base` (default `/`). It serves `site/` under that base with correct content types, returns 404 outside it, and refuses `..`.
 - Create: `site/test/serve.test.mjs`
 - Create: `ui/playwright.site.config.ts` (`testDir: "./e2e-site"`, `webServer: node ../site/scripts/serve.mjs --port 47860 --base /net-lantern/`, `baseURL: http://127.0.0.1:47860/net-lantern/`)
@@ -95,86 +101,117 @@
 
 ### Task 2: The lantern beam hero
 
+The approved hero is `docs/design/landing-final.dc.html` (the author signed it off on the mockup canvas, board "Landing page · final", version 41). Its `startHero()`, `termFrame()` and hero markup and CSS are the reference. Port them into plain modules. Keep the behaviour, the constants and the look identical, except where this task says otherwise. Read the reference before writing code.
+
 **Files:**
-- Create: `site/js/beam.js` (pure model, no DOM), `site/js/hero.js` (canvas, pointer and loop)
-- Create: `site/test/beam.test.mjs`
+- Create: `site/js/beam.js` (pure model: network, sweep, beam, lamp position; no DOM), `site/js/hero.js` (canvas, lantern drawing, pointer, loop, layout measuring)
+- Create: `site/js/terminal.js` (pure `termFrame()` plus a small DOM driver)
+- Create: `site/test/beam.test.mjs`, `site/test/terminal.test.mjs`
 - Modify: `site/index.html` (hero section), `site/css/site.css`, `site/js/main.js`, `ui/e2e-site/site.spec.ts`
 
-**Interfaces:**
-- Produces from `beam.js`:
-  ```js
-  export const BEAM = { halfWidth: 0.19, lamp: [0.09, 0.92], zone: { minX: 0.27, maxY: 0.88 },
-    grid: { x0: 0.30, x1: 0.98, y0: 0.07, y1: 0.85, cols: 9, rows: 6 }, seed: 11 };
-  export const PROBLEMS = ["DNS not answering", "Weak Wi-Fi signal", "Crowded Wi-Fi channel",
-    "Packet loss to the router", "Router not replying", "Sign-in page blocking the internet"];
-  export function sweepAngle(tMs) {}            // -0.62 + 0.42 * Math.sin(0.0006 * tMs)
-  export function normAngle(a) {}               // into (-PI, PI]
-  export function createNetwork(seed) {}        // { nodes: [{x,y,r,hub?,problem?}], edges: [[i,j]] }, coordinates 0..1
-  export function inFollowZone(x, y, w, h, stacked) {} // stacked layout: the whole canvas is the zone
-  export function stepBeam(state, input, dtMs) {}      // state {t, w, cursorAngle}; input {pointer: {x,y}|null, lamp:{x,y}}; returns new state
-  export function beamAngle(state) {}           // sweepAngle(t) + w * normAngle(cursorAngle - sweepAngle(t))
-  export function litAmount(node, beam) {}      // 0..1: max(0, 1 - |angle diff| / halfWidth), 0 beyond beam.reach
-  ```
-- Network rules:
-  - jittered grid: each node sits in its cell at a random offset of 0.15–0.85 of the cell, with radius 2.4–4.6;
-  - the hub is the node nearest (0.66, 0.47), with radius 6.5;
-  - the problem nodes are cells 4, 10, 16, 29, 39 and 51 (shifted by one if a cell is the hub), with radius 5, labelled from `PROBLEMS` in that order;
-  - edges: each node's 2 nearest neighbours, plus its 3rd nearest with probability 0.35, plus the hub's 7 nearest; no duplicates;
-  - PRNG: `s = (s * 9301 + 49297) % 233280; return s / 233280`.
-- Easing is frame-rate independent:
-  - `k(dt) = 1 - (1 - k16) ** (dt / 16)`;
-  - the cursor angle uses `k16 = 0.2`, and the follow weight `w` uses `k16 = 0.1`, moving towards 1 while a pointer is in the zone and towards 0 otherwise;
-  - when `w < 0.02` on entry, `cursorAngle` starts from the current sweep angle, so the beam never jumps.
-- Reach while following: `min(len, dist(lamp, pointer) * 1.35 + 120)`, blended with `len = 1.15 * max(w, h)` by `w`.
+**Interfaces** (`beam.js`):
+```js
+export const GRID = { x0: 0.30, x1: 0.98, y0: 0.07, y1: 0.85, cols: 10, rows: 7, seed: 11 }; // 70 device dots
+export const HALF_WIDTH = 0.19;
+export const INFRA = [ /* the 7 entries of the reference, same fractions, radii, kinds and label sides:
+  Internet (.645,.0625) ring, ISP (.651,.234) ring, Router (.639,.516), Mesh point (.835,.33), Mesh point (.84,.68, label below),
+  Wi-Fi repeater (.483,.319) relay 5, Phone hotspot (.775,.475, label left) relay 4 */ ];
+export const PARENTS = [[32, "Printer", "above"], [66, "NAS", "right"], [8, "Smart hub", "right"], [62, "Game console", "right"], [59, "Speaker", "right"]];
+export const PROBLEMS = [[12, "DNS not answering"], [6, "Weak Wi-Fi signal"], [49, "Crowded Wi-Fi channel"],
+  [42, "Packet loss to the router"], [54, "Router not replying"], [65, "Sign-in page blocking the internet"]];
+export function sweepAngle(tMs) {}          // -0.45 + 0.63 * Math.sin(0.0004 * tMs)
+export function normAngle(a) {}
+export function createNodes() {}           // 70 jittered-grid devices + INFRA, fractions 0..1, same PRNG and jitter as the reference
+export function wire(nodes, w, h) {}       // edges [{a, b, width, dashed}] from pixel distances at this size, exactly the reference's rules
+export function inFollowZone(x, y, w, h, stacked) {} // x > (x0 - 0.03) * w && y < (y1 + 0.03) * h; stacked: everywhere
+export function stepBeam(state, input, dtMs) {}      // as before: eased cursor angle (k16 0.2) and follow weight (k16 0.1), frame-rate independent
+export function beamAngle(state) {}        // sweepAngle(t) + w * normAngle(cursorAngle - sweepAngle(t))
+export function litAmount(node, beam) {}
+export function lanternSize(w) {}          // clamp(28, 48, w * 40 / 1440)
+export function lampPosition(layout) {}    // see "Lantern" below
+```
+- **Wiring rules** (`wire`), from the reference:
+  - **Backbone:** Internet–ISP–Router–each Mesh point, 1.6 px.
+  - **Parents:** each parent links to its nearest router at 1.3 px. Parents take children in turns, the nearest free dot within 220 px, at most 6 each and 28 in total. A child links only to its parent at 1 px, and no child link may cross the backbone.
+  - **Printer children:** each also links to a router at 1 px. The router is chosen by a score: crossing the backbone adds 100, each dot the line passes adds 1, and the distance divided by 100 is added.
+  - **Relays:** the repeater and the hotspot pick their children before the parents do (5 and 4 children, devices only). Their uplink to the nearest clean router is dashed `[4, 4]` at 1.3 px, and their child links are dashed at 1 px.
+  - **Peer links:** 5 links at least 80 px long.
+  - **Everyone else:** each remaining device links to its nearest router at 1 px.
+  - **Exactness:** port the reference's code rather than re-deriving it, so the counts match.
+- **Terminal** (`terminal.js`): `export function termFrame(tMs)` returns `{ cmd, scan, l1, l2, typingCursor, prompt }`, and `export const TERM_LOOP_MS = 8600`.
+  - **Timeline:** the command `netlantern --scan-once` is typed by 1150 ms.
+  - **Progress line:** between 1500 and 3100 ms, `scanning 192.168.1.0/24 [████░░░░] 50%`, with 8 blocks.
+  - **Result lines:** `✓ 14 devices · 2.8 s` from 3100 ms and `+ 1 new device since your last scan` from 3600 ms.
+  - **Cursors:** the typing cursor shows until 1450 ms, and the new `$` prompt line appears from 3900 ms.
 
-**Drawing** (`hero.js`), in the order the prototype used:
-1. the beam wedge, filled `rgba(245,158,11, 0.09 + 0.05 * w)`;
-2. the links: cyan, with alpha `0.4 + 0.6 * lit` when lit, and `#15303b` when not lit;
-3. the nodes: green `#3DDC84` when lit, `#1f3d2c` when not lit;
-4. the problem nodes: `#FF5C5C` once lit above 0.15, otherwise `#4a2a2c`, with a pulsing ring (period 1300 ms) and a label chip (background `#2a1013`, border `#5a2326`, text `#FF8A82`, 12 px, flipped left near the right edge);
-5. the lamp, a 5 px amber dot.
-
-The counter under the graph reads "Problems found N of 6". It counts each problem node once, the first time it is lit above 0.15.
-
-**Layout:**
-- **Wide screens (≥ 760 px):** the text sits on the left at max 400 px and the canvas fills the hero behind it. The headline is the `h1` "See every device on your Wi-Fi." with a second line "Find what's broken." On load, the second line decodes from the glyphs `!<>-_/[]{}=+*^?#01` over 1.4 s. There is no RGB glitch.
-- **Hero copy:**
-  - pill: "Runs on your laptop · no account · nothing uploaded";
-  - sub: "Join a network and hit Scan. Net Lantern finds every connected device, then traces the path from your Wi-Fi to the internet and shows which layer is failing.";
-  - buttons: primary "Download for Windows" (`#download`) and ghost "Watch a scan" (`#demo`);
-  - terminal chip: `$ netlantern --scan-once` then "14 devices · 2.8 s";
-  - hint: "Move your cursor over the network to aim the lantern". It reads "The lantern follows your cursor" while following. On touch screens it reads "Touch the network to aim the lantern".
-- **Narrow screens (< 760 px):** the text first, then the canvas below it at 300 px high. The whole canvas is the follow zone.
-- **Canvas behaviour:** the canvas has `aria-hidden="true"` and `touch-action: pan-y`.
-  - Touch follows only between `pointerdown` and `pointerup` or `pointercancel` inside the canvas.
-  - The cursor is `crosshair` only inside the zone.
-  - For tests, the canvas exposes `data-mode="sweep|follow"` (follow while `w > 0.5`) and `data-found="<n>"`.
-  - The loop pauses off-screen and when the tab is hidden.
-  - Reduced motion draws one frame at `t = 900` and never starts the loop.
-- **Device pixel ratio:** capped at 2. The canvas resizes with a `ResizeObserver`.
+**Look and layout** (all values from the reference):
+- **Hero box:** `min-height: 640px`; the canvas fills it.
+- **Text column:** max 400 px, padding `48px 24px 64px clamp(24px, 4vw, 64px)`.
+- **Hero buttons:** 44 px high, `0 16px`, 14 px text, a 10 px gap, so both fit on one row.
+- **Terminal:**
+  - shifted `72px` right, at most 340 px wide, exactly 136 px tall (5 rows of 22 px);
+  - 13 px IBM Plex Mono, background `rgba(7,11,16,.4)`, border `#1C2733`;
+  - `role="img"` with an `aria-label`;
+  - cursors and the prompt line toggle `visibility`, never `display`, so the box never changes size.
+- **Lantern:**
+  - drawn as in the reference's `drawLantern()`: handle ring, cap, dark body `#1F2937` with rim `#374151`, glass with a radial fill from `#FCD34D` to `#F59E0B`, and a base;
+  - behind it, a flat amber halo of radius `0.7 × L` with alpha `0.10 + 0.10 × w`;
+  - the beam wedge starts at the glass, with a starting width of `0.15 × L`.
+- **Lamp position** (`lampPosition`):
+  - **Wide screens:** measure the terminal's layout box against the hero section by summing `offsetLeft` and `offsetTop` up the offset-parent chain. Do not use bounding boxes, because the entrance animation transforms them. Then `x = max(0.7L + 8, termLeft − 0.7L − 16)` and `y = min(termMidY, H − 0.4L − 14)`, which keeps the halo 16 px clear of the terminal.
+  - **Stacked, under 760 px:** `x = max(0.075W, 0.3L + 6)` and `y = 0.8H`.
+  - **When to re-measure:** on resize, once fonts load, and whenever the hero's size changes (`ResizeObserver`).
+- **Colours:**
+  - devices `#3DDC84` when lit and `#1f3d2c` when dim;
+  - links `#46C2E8` when lit and `#15303b` when dim;
+  - problems `#FF5C5C` when lit and `#4a2a2c` when dim, with a pulsing ring (1300 ms) and a label chip (background `#2a1013`, border `#5a2326`, text `#FF8A82`).
+- **Labels:** infrastructure and parent labels are 11 px, `#93A4B3`, turning `#E6EDF3` when lit. They sit on the reference's sides.
+- **Counter:** "Problems found N of 6".
+- **Hint line:** reads "Move your cursor over the network to aim the lantern", "The lantern follows your cursor" while following, and "Touch the network to aim the lantern" on touch screens.
+- **Copy:** unchanged from the plan's previous hero text: the pill, the h1 with the decoding "Find what's broken." (no RGB glitch), the sub, "Download for Windows" and "Watch a scan".
+- **Narrow screens:** text first, then the canvas at 300 px high. The whole canvas is the follow zone, and the terminal has no offset.
+- **Behaviour:** `aria-hidden` canvas; `touch-action: pan-y`; touch follows only while pressed; the cursor shows a crosshair only inside the zone; the loop pauses off-screen and when the tab is hidden; the device pixel ratio is capped at 2.
+- **Reduced motion:** one still frame at `t = 900`, the terminal shows its final frame, and no timers or animation loop start.
+- **Test hooks:** the canvas exposes `data-mode="sweep|follow"`, `data-found` and `data-lamp="x,y"` (CSS pixels within the hero).
 
 - [ ] **Step 1: Write the failing tests.**
-  - `site/test/beam.test.mjs`:
-    - `sweep_matches_the_prototype`: `sweepAngle(0) === -0.62`, and the value is within ±1e-9 of the formula at 1000 ms and 5000 ms;
+  - `beam.test.mjs`:
+    - `sweep_matches_the_approved_formula`: `sweepAngle(0) === -0.45`, within ±1e-9 of the formula at 1000 ms and 5000 ms;
     - `norm_angle_wraps`;
-    - `the_network_is_deterministic`: the same seed gives the same nodes;
-    - `the_network_has_54_nodes_one_hub_and_six_named_problems`;
-    - `every_node_has_an_edge_and_no_edge_repeats`;
-    - `follow_zone_excludes_the_text_corner_and_below_the_graph`: (0.1W, 0.5H) and (0.6W, 0.95H) are out; (0.6W, 0.5H) is in; when stacked, everywhere is in;
-    - `entering_the_zone_blends_without_a_jump`: the first `stepBeam` with a pointer changes `beamAngle` by less than 0.05 rad;
-    - `leaving_the_zone_returns_to_the_sweep`: after 2000 ms with no pointer, `w < 0.01`;
-    - `easing_is_frame_rate_independent`: 60 steps of 16 ms and 30 steps of 32 ms end within 0.01 rad;
-    - `lit_is_one_on_axis_zero_outside_and_zero_beyond_reach`.
-  - `ui/e2e-site/site.spec.ts`:
-    - `hero_sweeps_by_default`: `data-mode=sweep`, and two canvas snapshots 500 ms apart differ;
-    - `cursor_in_the_graph_aims_the_beam`: moving the mouse to (0.7W, 0.4H) gives `data-mode=follow` within 1 s;
-    - `cursor_over_the_text_does_not`: moving to (0.12W, 0.5H) keeps `sweep`;
-    - `touch_does_not_block_scrolling`: at 390 px, a touch scroll gesture starting on the canvas changes `scrollY`;
-    - `no_horizontal_scroll_on_a_phone` still passes.
+    - `the_network_is_deterministic`;
+    - `there_are_70_devices_7_infrastructure_nodes_5_parents_and_6_named_problems`;
+    - `wiring_at_1440x640_matches_the_reference`:
+      - parent child counts 6/6/6/5/5;
+      - repeater 5 and hotspot 4;
+      - 5 peer links;
+      - 28 devices straight to a router;
+      - 6 Printer children with a second router link;
+    - `every_device_has_an_uplink`;
+    - `no_child_link_crosses_the_backbone`;
+    - `relay_links_are_dashed_and_nothing_else_is`;
+    - `follow_zone_excludes_the_text_corner_and_below_the_graph`;
+    - `entering_the_zone_blends_without_a_jump`;
+    - `leaving_the_zone_returns_to_the_sweep`;
+    - `easing_is_frame_rate_independent`;
+    - `lit_is_one_on_axis_zero_outside_and_zero_beyond_reach`;
+    - `lamp_halo_stays_16px_clear_of_the_terminal` at 1280, 1440 and 1920 wide;
+    - `every_grid_cell_centre_is_lit_during_one_full_sweep` for lamp heights 0.7H, 0.8H and H − 30.
+  - `terminal.test.mjs`:
+    - `types_the_command_then_scans_then_prints`: checks the frames at 0, 600, 1200, 2300, 3200, 3700 and 4000 ms against the timeline;
+    - `the_bar_has_8_blocks`;
+    - `the_final_frame_is_complete`.
+  - e2e:
+    - `hero_sweeps_by_default`;
+    - `cursor_in_the_graph_aims_the_beam`;
+    - `cursor_over_the_text_does_not`;
+    - `touch_does_not_block_scrolling`;
+    - `the_lantern_does_not_overlap_the_buttons_or_the_terminal`: reads the lamp position the canvas exposes as `data-lamp="x,y"` and checks it against the bounding boxes of the buttons and terminal at 1280×720 and 1440×900;
+    - `the_terminal_never_changes_size`: samples its height over 5 s;
+    - `no_horizontal_scroll_on_a_phone`.
 - [ ] **Step 2: Run** `npm run test:site` and `npm run e2e:site` in `ui`. Expected: FAIL.
-- [ ] **Step 3: Implement** `beam.js`, then `hero.js`, the markup and the CSS.
-- [ ] **Step 4: Run** both (PASS). Then open the page with `node site/scripts/serve.mjs` and Playwright's screenshot of the hero at 1280×800 and at 390×844. Look at both images and check that nothing overlaps the headline.
-- [ ] **Step 5: Commit** `Add the lantern beam hero that sweeps a network of devices and follows the cursor over the graph.`
+- [ ] **Step 3: Implement** `beam.js`, `terminal.js`, `hero.js`, the markup and the CSS, porting from the reference.
+- [ ] **Step 4: Run** both (PASS). Then serve the page and take screenshots at 1280×720, 1440×900 and 390×844. Look at them side by side with the reference board and fix any difference.
+- [ ] **Step 5: Commit** `Add the lantern beam hero with its home network map, animated terminal and lantern placed beside the terminal.`
 
 ---
 
@@ -229,7 +266,8 @@ The counter under the graph reads "Problems found N of 6". It counts each proble
    - 1 "Connect to Wi-Fi": "Join the network on your laptop. Net Lantern finds your address, subnet and router on its own."
    - 2 "Hit Scan": "It pings the subnet, reads the ARP table and listens for devices announcing themselves to build the list."
    - 3 "Troubleshoot": "Run a diagnosis, check Wi-Fi quality, and leave it watching with alerts."
-6. **Who it's for** `#audience`: eyebrow "Who it's for", h2 "Built for every kind of home and small network", and tabs Home, Gamers, Small office, Students using the mockup's text, with two corrections:
+6. **Who it's for** `#audience`: eyebrow "Who it's for", h2 "Built for every kind of home and small network", and tabs Home, Gamers, Small office, Students using the mockup's text, with three corrections:
+   - Small office's second point: "Desktop alert when one goes offline".
    - Gamers' last point: "Alert when internet latency stays above 100 ms".
    - Students: tag "LEARN NETWORKING", title "See networking concepts live", body "ARP, DNS, mDNS and ping stop being theory when you watch them work on your own network.", points "Every layer explained in the diagnosis" / "Open ports and banners from the deep scan" / "A device list you can compare with your router's".
 7. **Privacy** `#privacy`: h2 "Runs on your laptop. Your data stays there." Body: "Scan results, device names and history live in a local file on your laptop. Nothing is uploaded. A diagnosis contacts a few public addresses, such as 1.1.1.1, to test your internet, and Net Lantern checks GitHub for new versions only if you say yes. Only scan networks you own or have permission to scan."
@@ -268,7 +306,7 @@ The counter under the graph reads "Problems found N of 6". It counts each proble
 - Produces from `content.js`: `STORY_STEPS`, `DEMO_DEVICES`, `DIAG_CASES`.
 
 **Scan story** `#story` (eyebrow "Scan story", h2 "One scan, four steps"):
-- **Wide screens:** the left column of steps is sticky (`position: sticky; top: 96px`) inside a 2800 px section, and the stage on the right swaps per step. Under 760 px the section is stacked and not sticky, and every stage is shown in order.
+- **Wide screens:** the left column of steps is sticky (`position: sticky; top: 96px`) inside a 2800 px section (the reference uses 1360 px only to fit the canvas frame limit; the site uses 2800), and the stage on the right swaps per step. Under 760 px the section is stacked and not sticky, and every stage is shown in order.
 - **Steps:**
   - 01 Discover: "Ping every address on your network and read the ARP table to see who answers."
   - 02 Identify: "Match vendors from MAC addresses and pick up names from mDNS, SSDP and NetBIOS."
@@ -314,6 +352,7 @@ The counter under the graph reads "Problems found N of 6". It counts each proble
     - `unknown_case_throws`.
   - e2e:
     - `demo_runs_when_scrolled_in`: the list reaches 6 rows within 5 s;
+    - `nav_underline_never_disappears_between_links`: at 1280 px, scrolling from Features to FAQ in steps of 200 px keeps the underline visible (opacity 1) at every step, and it lands on Live demo, Diagnosis, Download and FAQ in turn;
     - `diagnosis_chips_change_the_verdict`: clicking "Nothing works" gives "Your internet connection is down" and `aria-pressed` updates;
     - `story_steps_follow_scroll` at 1280 px: scrolling to 60 % of the section makes step 03 active;
     - `reduced_motion_shows_end_states`: `page.emulateMedia({ reducedMotion: "reduce" })`, then the demo shows 6 rows, the diagnosis shows the dns verdict, the hero `data-mode` is `sweep` and no frame is requested over 1 s. Check this by wrapping `requestAnimationFrame` in an init script that counts calls;

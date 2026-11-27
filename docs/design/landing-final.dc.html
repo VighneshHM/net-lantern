@@ -1,0 +1,1476 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Net Lantern — landing page, final</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+html{scroll-behavior:smooth}
+body{margin:0;background:#070B10;color:#E6EDF3;font-family:"IBM Plex Sans",system-ui,sans-serif;overflow-x:hidden}
+*{box-sizing:border-box}
+a{color:#46C2E8}a:hover{color:#8FDCF5}
+h1,h2,h3{font-family:"Space Grotesk","IBM Plex Sans",sans-serif}
+section{scroll-margin-top:84px}
+:focus-visible{outline:2px solid #46C2E8;outline-offset:3px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:absolute;left:12px;top:-80px;z-index:60;padding:12px 16px;border-radius:10px;background:#46C2E8;color:#04141B;font-weight:600;text-decoration:none}
+.skip:focus{top:12px;color:#04141B}
+.mono{font-family:"IBM Plex Mono",ui-monospace,monospace}
+.wrap{max-width:1200px;width:100%;margin:0 auto;padding-left:24px;padding-right:24px}
+.content{position:relative;z-index:2;display:flex;flex-direction:column;min-height:100vh}
+.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 22px;border-radius:10px;font:600 15px "IBM Plex Sans",sans-serif;cursor:pointer;text-decoration:none;border:1px solid transparent;transition:transform .2s ease,background .2s ease,box-shadow .25s ease;overflow:hidden}
+.btn:hover{transform:translateY(-2px)}
+.btn-primary{background:#46C2E8;color:#04141B;box-shadow:0 0 0 1px rgba(70,194,232,.4),0 8px 28px rgba(70,194,232,.28)}
+.btn-primary:hover{background:#7AD6F2;color:#04141B;box-shadow:0 0 0 1px rgba(122,214,242,.6),0 10px 40px rgba(70,194,232,.45)}
+.btn-primary::after{content:"";position:absolute;top:0;bottom:0;width:40%;left:-60%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.45),transparent);transform:skewX(-20deg);animation:shine 4.5s ease-in-out infinite}
+.btn-ghost{background:rgba(13,20,27,.6);color:#E6EDF3;border-color:#2C3E50;backdrop-filter:blur(6px)}
+.btn-ghost:hover{background:#16202A;color:#E6EDF3;border-color:#46C2E8}
+.btn:disabled{opacity:.55;cursor:not-allowed;transform:none}
+.hdr{position:sticky;top:0;z-index:30;border-bottom:1px solid transparent;background:rgba(7,11,16,0);transition:background .3s ease,border-color .3s ease}
+.hdr.scrolled{background:rgba(7,11,16,.78);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom-color:#1C2733}
+.progress{height:2px;width:0;background:#46C2E8;box-shadow:0 0 12px #46C2E8}
+.toplink{position:relative;color:#A9B8C5;text-decoration:none;font-size:14px;font-weight:500;min-height:44px;display:inline-flex;align-items:center;transition:color .2s}
+.navrow{position:relative;display:flex;flex-wrap:wrap;gap:0 26px;flex:1 1 auto}
+.nav-ind{position:absolute;left:0;bottom:8px;height:2px;background:#46C2E8;box-shadow:0 0 8px #46C2E8;border-radius:2px;pointer-events:none;transition:transform .32s cubic-bezier(.2,.8,.2,1),width .32s cubic-bezier(.2,.8,.2,1),opacity .2s}
+.toplink:hover,.toplink.on{color:#E6EDF3}
+.eyebrow{font-family:"IBM Plex Mono",monospace;color:#46C2E8;font-size:13px;font-weight:600;letter-spacing:.14em}
+.neon{color:#46C2E8;text-shadow:0 0 18px rgba(70,194,232,.55),0 0 42px rgba(70,194,232,.25)}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap;transition:background .3s,color .3s}
+.s-up{background:rgba(63,185,80,.14);color:#56D364}
+.s-warn{background:rgba(227,179,65,.14);color:#E3B341}
+.s-down{background:rgba(248,81,73,.16);color:#FF7B72}
+.s-new{background:rgba(70,194,232,.14);color:#46C2E8}
+.s-idle{background:#16202A;color:#93A4B3}
+.dot{width:8px;height:8px;border-radius:50%;background:currentColor;display:inline-block;flex:none;box-shadow:0 0 8px currentColor}
+.panel{position:relative;background:rgba(13,20,27,.72);border:1px solid #223040;border-radius:16px;min-width:0;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.hud::before,.hud::after{content:"";position:absolute;width:18px;height:18px;border-color:#46C2E8;border-style:solid;pointer-events:none}
+.hud::before{top:-1px;left:-1px;border-width:2px 0 0 2px;border-radius:6px 0 0 0}
+.hud::after{bottom:-1px;right:-1px;border-width:0 2px 2px 0;border-radius:0 0 6px 0}
+.feat{position:relative;height:100%;background:rgba(13,20,27,.72);border:1px solid #223040;border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:14px;min-width:0;overflow:hidden;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);transition:border-color .3s,box-shadow .3s}
+.feat:hover{border-color:#35506A;box-shadow:0 22px 50px rgba(0,0,0,.5),0 0 0 1px rgba(70,194,232,.15)}
+.vis{background:rgba(7,11,16,.7);border:1px solid #1C2733;border-radius:12px;padding:14px;min-height:118px;display:flex;flex-direction:column;justify-content:center;gap:10px}
+.chip{min-height:44px;padding:0 16px;border-radius:999px;border:1px solid #2C3E50;background:rgba(13,20,27,.6);color:#A9B8C5;font:500 14px "IBM Plex Sans",sans-serif;cursor:pointer;transition:background .2s,color .2s,border-color .2s}
+.chip:hover{background:#16202A;color:#E6EDF3;border-color:#46C2E8}
+.chip.on{background:#E6EDF3;color:#070B10;border-color:#E6EDF3}
+.hero{position:relative;min-height:640px;overflow:hidden;border-bottom:1px solid #1C2733}
+.hero-cv{position:absolute;left:0;top:0;width:100%;height:100%;display:block;touch-action:pan-y;z-index:0}
+.hero-in{position:relative;z-index:2;height:100%;padding:48px 24px 64px clamp(24px,4vw,64px);pointer-events:none}
+.hero-btns{gap:10px !important}
+.hero-btns .btn{min-height:44px;padding:0 16px;font-size:14px}
+.hero-term{box-sizing:border-box;width:100%;max-width:340px;margin-left:72px}
+.hero-text{max-width:400px;display:flex;flex-direction:column;align-items:flex-start;gap:22px;pointer-events:auto}
+.hero-hint{position:absolute;z-index:2;left:30%;right:2%;bottom:18px;display:flex;align-items:center;gap:10px;font:500 13px "IBM Plex Mono",monospace;color:#93A4B3;pointer-events:none}
+.radar{position:relative;width:100%;max-width:260px;aspect-ratio:1/1;border-radius:50%;border:1px solid #2C3E50;background:rgba(7,11,16,.8);overflow:hidden;flex:none;box-shadow:0 0 40px rgba(70,194,232,.12) inset}
+.ring{position:absolute;border-radius:50%;border:1px solid #1F2C3A;left:50%;top:50%;transform:translate(-50%,-50%)}
+.sweep{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,rgba(70,194,232,.42),rgba(70,194,232,0) 70deg,rgba(70,194,232,0) 360deg);animation:sweep 2.2s linear infinite}
+.blip{position:absolute;width:12px;height:12px;border-radius:50%;transform:translate(-50%,-50%);transition:opacity .4s;box-shadow:0 0 12px currentColor}
+.blip::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:1px solid currentColor;opacity:.5;animation:pulse 2.4s ease-out infinite}
+.devrow{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;background:rgba(7,11,16,.7);border:1px solid #1C2733;animation:rise .4s ease-out both}
+.layers{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.layer{background:rgba(7,11,16,.7);border:1px solid #1C2733;border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:8px;min-width:0;transition:border-color .35s ease,transform .35s ease,box-shadow .35s ease}
+.dtrack{position:relative;height:18px;margin:0 0 4px}
+.dline{position:absolute;left:10%;right:10%;top:8px;height:2px;background:repeating-linear-gradient(90deg,#2C3E50 0 8px,transparent 8px 14px)}
+.dpacket{position:absolute;top:3px;width:12px;height:12px;border-radius:50%;transform:translateX(-50%);transition:left .38s cubic-bezier(.4,.1,.2,1),background .3s}
+.step-n{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:600 15px "IBM Plex Mono",monospace;background:#070B10;border:2px solid #46C2E8;color:#46C2E8;flex:none;box-shadow:0 0 18px rgba(70,194,232,.35)}
+.track-line{flex:1;height:2px;background:#1C2733;border-radius:2px;overflow:hidden}
+.track-fill{display:block;height:2px;width:100%;background:#46C2E8;box-shadow:0 0 8px #46C2E8;transform-origin:left;transition:transform 1.2s cubic-bezier(.2,.7,.2,1) .35s}
+.hide .track-fill{transform:scaleX(0)}
+.fact{display:flex;flex-direction:column;gap:4px;padding:20px 22px;border-right:1px solid #1C2733;min-width:0}
+.ticker{overflow:hidden;-webkit-mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent);mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent)}
+.ticker-track{display:flex;gap:44px;width:max-content;animation:marquee 46s linear infinite}
+.ticker:hover .ticker-track,.ticker:focus-within .ticker-track{animation-play-state:paused}
+.ripple{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none}
+.ripple span{position:absolute;left:-180px;top:-180px;width:360px;height:360px;border-radius:50%;border:1px solid rgba(70,194,232,.35);animation:ripple 4.5s ease-out infinite}
+.rv{transition:opacity .9s cubic-bezier(.2,.7,.2,1),transform .9s cubic-bezier(.2,.7,.2,1),filter .9s cubic-bezier(.2,.7,.2,1)}
+.rv.hide{opacity:0;transform:translateY(46px);filter:blur(8px)}
+.rv-l.hide{transform:translateX(-46px)}
+.rv-s.hide{transform:scale(.93)}
+.wipe h2{clip-path:inset(0 0 0 0);transition:clip-path 1.1s cubic-bezier(.7,0,.2,1) .1s}
+.wipe.hide h2{clip-path:inset(0 100% 0 0)}
+.in{animation:rise 1s cubic-bezier(.2,.7,.2,1) both}
+.totop{position:fixed;right:20px;bottom:20px;z-index:40;width:48px;height:48px;border-radius:50%;border:1px solid #2C3E50;background:rgba(13,20,27,.85);color:#E6EDF3;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 10px 30px rgba(0,0,0,.45),0 0 20px rgba(70,194,232,.2);animation:rise .3s ease-out both;transition:background .2s,transform .2s,border-color .2s}
+.totop:hover{background:#16202A;transform:translateY(-2px);border-color:#46C2E8}
+.cursor{display:inline-block;width:8px;height:15px;background:#46C2E8;vertical-align:-2px;animation:blink 1s step-end infinite;box-shadow:0 0 8px #46C2E8}
+@keyframes sweep{to{transform:rotate(360deg)}}
+@keyframes rise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+@keyframes blink{50%{opacity:0}}
+@keyframes pulse{0%{transform:scale(.6);opacity:.7}100%{transform:scale(1.8);opacity:0}}
+@keyframes marquee{to{transform:translateX(-50%)}}
+@keyframes floaty{50%{transform:translateY(-8px)}}
+@keyframes shine{0%,60%{left:-60%}100%{left:130%}}
+@keyframes ripple{0%{transform:scale(.25);opacity:.9}100%{transform:scale(1.6);opacity:0}}
+.story{position:relative;height:1360px}
+.story-pin{position:sticky;top:96px;display:flex;flex-wrap:wrap;gap:32px;align-items:stretch}
+.sstep{display:flex;gap:14px;padding:16px;border-radius:12px;border:1px solid transparent;transition:opacity .4s,border-color .4s,background .4s,box-shadow .4s;opacity:.45}
+.sstep.on{opacity:1;border-color:#223040;background:rgba(13,20,27,.72);box-shadow:0 0 30px rgba(70,194,232,.1)}
+.sbar{height:3px;background:#1C2733;border-radius:3px;overflow:hidden;margin-top:10px}
+.sbar i{display:block;height:3px;background:#46C2E8;box-shadow:0 0 8px #46C2E8}
+.stage{min-height:520px;padding:24px;display:flex;flex-direction:column;gap:14px}
+.cells{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:5px}
+.cell{aspect-ratio:1/1;border-radius:3px;background:#131C26;transition:background .25s,box-shadow .25s}
+.pop{animation:popin .55s cubic-bezier(.2,.7,.2,1) both}
+@keyframes popin{from{opacity:0;transform:translateY(16px) scale(.97);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
+@media (prefers-reduced-motion:reduce){.pop{animation:none}}
+@media (max-width:760px){.story{height:auto}.story-pin{position:relative;top:0}}
+.bento{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.bento > :nth-child(1){grid-column:span 2}
+.bento > :nth-child(6){grid-column:span 3}
+.dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.dl > :first-child{grid-column:span 2}
+.cmp li{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid #1C2733;line-height:1.5}
+.cmp li:last-child{border-bottom:0}
+.faq details{border-bottom:1px solid #1C2733}
+.faq summary{min-height:54px;display:flex;align-items:center;gap:16px;cursor:pointer;list-style:none;font:600 18px "Space Grotesk",sans-serif;color:#E6EDF3}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary:hover{color:#46C2E8}
+.faq .chev{margin-left:auto;flex:none;transition:transform .3s;color:#46C2E8}
+.faq details[open] .chev{transform:rotate(45deg)}
+.faq details p{margin:0 0 20px;color:#A9B8C5;line-height:1.65;max-width:760px;animation:rise .35s ease-out both}
+@media (max-width:900px){.bento{grid-template-columns:minmax(0,1fr)}.bento > *{grid-column:auto !important}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.sweep,.cursor,.devrow,.in,.ticker-track,.blip::after,.totop,.ripple span,.btn-primary::after,.floaty{animation:none !important}.rv,.feat,.btn,.track-fill,.wipe h2,.nav-ind{transition:none}.rv.hide{opacity:1;transform:none;filter:none}.wipe.hide h2{clip-path:none}}
+@media (max-width:760px){.hero-h{font-size:38px !important}.fact{border-right:0;border-bottom:1px solid #1C2733}.hdr nav{display:none !important}.layers{grid-template-columns:repeat(2,minmax(0,1fr))}.dtrack{display:none}.dl{grid-template-columns:minmax(0,1fr)}.dl > :first-child{grid-column:auto}.hero{height:auto;display:flex;flex-direction:column}.hero-in{height:auto;padding:40px 24px 24px}.hero-text{max-width:none}.hero-term{margin-left:0 !important;max-width:none !important}.hero-cv{position:relative;height:300px;order:2}.hero-hint{position:static;order:3;padding:12px 24px 20px;flex-wrap:wrap}}
+</style>
+</helmet>
+<div>
+  <a class="skip" href="#content">Skip to content</a>
+  <div class="content">
+    <header class="{{headerCls}}">
+      <div class="wrap" style="padding-top: 10px; padding-bottom: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px;">
+        <a href="#top" style="display: flex; align-items: center; gap: 10px; color: #E6EDF3; text-decoration: none; font: 700 21px 'Space Grotesk', sans-serif; min-height: 44px;">
+          <svg width="34" height="34" viewBox="0 0 120 120" aria-hidden="true" style="flex: none;"><defs><clipPath id="nl-beam"><polygon points="44,92 52,4 118,66"/></clipPath></defs><rect width="120" height="120" rx="28" fill="#0C1224"/><path d="M0 28 Q0 0 28 0 L88 0 L0 88 Z" fill="#131C38"/><line x1="66" y1="58" x2="82" y2="44" stroke="#2B3D66" stroke-width="3.4" stroke-linecap="round"/><line x1="66" y1="58" x2="98" y2="62" stroke="#2B3D66" stroke-width="3.4" stroke-linecap="round"/><line x1="66" y1="58" x2="80" y2="70" stroke="#2B3D66" stroke-width="3.4" stroke-linecap="round"/><line x1="66" y1="58" x2="68" y2="30" stroke="#2B3D66" stroke-width="3.4" stroke-linecap="round"/><line x1="82" y1="44" x2="98" y2="62" stroke="#2B3D66" stroke-width="3.4" stroke-linecap="round"/><line x1="82" y1="44" x2="68" y2="30" stroke="#2B3D66" stroke-width="3.4" stroke-linecap="round"/><line x1="98" y1="62" x2="80" y2="70" stroke="#2B3D66" stroke-width="3.4" stroke-linecap="round"/><line x1="82" y1="44" x2="92" y2="28" stroke="#2B3D66" stroke-width="3.4" stroke-linecap="round"/><line x1="68" y1="30" x2="92" y2="28" stroke="#2B3D66" stroke-width="3.4" stroke-linecap="round"/><line x1="32" y1="48" x2="66" y2="58" stroke="#2B3D66" stroke-width="3.4" stroke-linecap="round"/><line x1="80" y1="70" x2="84" y2="104" stroke="#2B3D66" stroke-width="3.4" stroke-linecap="round"/><line x1="98" y1="62" x2="108" y2="92" stroke="#2B3D66" stroke-width="3.4" stroke-linecap="round"/><circle cx="66" cy="58" r="8.5" fill="#2F4A5C" stroke="#4A5C8A" stroke-width="2.6"/><circle cx="82" cy="44" r="6.5" fill="#2F4A5C" stroke="#4A5C8A" stroke-width="2.6"/><circle cx="98" cy="62" r="6" fill="#2F4A5C" stroke="#4A5C8A" stroke-width="2.6"/><circle cx="80" cy="70" r="6" fill="#2F4A5C" stroke="#4A5C8A" stroke-width="2.6"/><circle cx="68" cy="30" r="5.5" fill="#2F4A5C" stroke="#4A5C8A" stroke-width="2.6"/><circle cx="92" cy="28" r="5" fill="#2F4A5C" stroke="#4A5C8A" stroke-width="2.6"/><circle cx="32" cy="48" r="7" fill="#2F4A5C" stroke="#4A5C8A" stroke-width="2.6"/><circle cx="84" cy="104" r="6" fill="#2F4A5C" stroke="#4A5C8A" stroke-width="2.6"/><circle cx="108" cy="92" r="5.5" fill="#2F4A5C" stroke="#4A5C8A" stroke-width="2.6"/><polygon points="44,92 52,4 118,66" fill="#FBBF24" fill-opacity="0.24"/><g clip-path="url(#nl-beam)"><line x1="66" y1="58" x2="82" y2="44" stroke="#5BC0F8" stroke-width="3.8" stroke-linecap="round"/><line x1="66" y1="58" x2="98" y2="62" stroke="#5BC0F8" stroke-width="3.8" stroke-linecap="round"/><line x1="66" y1="58" x2="80" y2="70" stroke="#5BC0F8" stroke-width="3.8" stroke-linecap="round"/><line x1="66" y1="58" x2="68" y2="30" stroke="#5BC0F8" stroke-width="3.8" stroke-linecap="round"/><line x1="82" y1="44" x2="98" y2="62" stroke="#5BC0F8" stroke-width="3.8" stroke-linecap="round"/><line x1="82" y1="44" x2="68" y2="30" stroke="#5BC0F8" stroke-width="3.8" stroke-linecap="round"/><line x1="98" y1="62" x2="80" y2="70" stroke="#5BC0F8" stroke-width="3.8" stroke-linecap="round"/><line x1="82" y1="44" x2="92" y2="28" stroke="#5BC0F8" stroke-width="3.8" stroke-linecap="round"/><line x1="68" y1="30" x2="92" y2="28" stroke="#5BC0F8" stroke-width="3.8" stroke-linecap="round"/><line x1="32" y1="48" x2="66" y2="58" stroke="#5BC0F8" stroke-width="3.8" stroke-linecap="round"/><line x1="80" y1="70" x2="84" y2="104" stroke="#5BC0F8" stroke-width="3.8" stroke-linecap="round"/><line x1="98" y1="62" x2="108" y2="92" stroke="#5BC0F8" stroke-width="3.8" stroke-linecap="round"/></g><circle cx="66" cy="58" r="16.1" fill="#34D399" fill-opacity="0.2"/><circle cx="66" cy="58" r="8.5" fill="#34D399" stroke="#D1FAE5" stroke-width="2.6"/><circle cx="82" cy="44" r="12.3" fill="#34D399" fill-opacity="0.2"/><circle cx="82" cy="44" r="6.5" fill="#34D399" stroke="#D1FAE5" stroke-width="2.6"/><circle cx="98" cy="62" r="11.4" fill="#34D399" fill-opacity="0.2"/><circle cx="98" cy="62" r="6" fill="#34D399" stroke="#D1FAE5" stroke-width="2.6"/><circle cx="80" cy="70" r="11.4" fill="#34D399" fill-opacity="0.2"/><circle cx="80" cy="70" r="6" fill="#34D399" stroke="#D1FAE5" stroke-width="2.6"/><circle cx="68" cy="30" r="10.4" fill="#34D399" fill-opacity="0.2"/><circle cx="68" cy="30" r="5.5" fill="#34D399" stroke="#D1FAE5" stroke-width="2.6"/><line x1="40" y1="92" x2="66" y2="58" stroke="#5BC0F8" stroke-width="3.8" stroke-linecap="round"/><circle cx="34" cy="94" r="18" fill="#FBBF24" fill-opacity="0.3"/><g transform="translate(6,62) scale(0.46)"><path d="M44 28 C44 6 76 6 76 28" fill="none" stroke="#FBBF24" stroke-width="8" stroke-linecap="round"/><polygon points="40,28 80,28 94,46 26,46" fill="#F59E0B"/><rect x="30" y="46" width="60" height="52" rx="5" fill="#FEF3C7" stroke="#F59E0B" stroke-width="8"/><rect x="24" y="97" width="72" height="11" rx="4" fill="#F59E0B"/></g></svg>
+          Net Lantern
+        </a>
+        <nav class="navrow" aria-label="Site">
+          <a class="{{nav.features}}" href="#features" ref="{{navRef.features}}" onMouseEnter="{{navOn.features}}" onMouseLeave="{{navOff}}" onFocus="{{navOn.features}}" onBlur="{{navOff}}">Features</a>
+          <a class="{{nav.demo}}" href="#demo" ref="{{navRef.demo}}" onMouseEnter="{{navOn.demo}}" onMouseLeave="{{navOff}}" onFocus="{{navOn.demo}}" onBlur="{{navOff}}">Live demo</a>
+          <a class="{{nav.diagnose}}" href="#diagnose" ref="{{navRef.diagnose}}" onMouseEnter="{{navOn.diagnose}}" onMouseLeave="{{navOff}}" onFocus="{{navOn.diagnose}}" onBlur="{{navOff}}">Diagnosis</a>
+          <a class="{{nav.download}}" href="#download" ref="{{navRef.download}}" onMouseEnter="{{navOn.download}}" onMouseLeave="{{navOff}}" onFocus="{{navOn.download}}" onBlur="{{navOff}}">Download</a>
+          <a class="{{nav.faq}}" href="#faq" ref="{{navRef.faq}}" onMouseEnter="{{navOn.faq}}" onMouseLeave="{{navOff}}" onFocus="{{navOn.faq}}" onBlur="{{navOff}}">FAQ</a>
+          <span class="nav-ind" aria-hidden="true" style="width: {{ind.w}}px; transform: translateX({{ind.x}}px); opacity: {{ind.op}};"></span>
+        </nav>
+        <a class="btn btn-primary" href="#download" style="min-height: 44px; margin-left: auto;">Download</a>
+      </div>
+      <div class="progress" data-progress="1" aria-hidden="true"></div>
+    </header>
+
+    <main id="content" style="display: flex; flex-direction: column;">
+    <section id="top" data-sec="top" data-hero-sec="1" class="hero">
+      <canvas class="hero-cv" data-hero="1" data-mode="{{hero.mode}}" data-found="{{hero.found}}" ref="{{heroRef}}" aria-hidden="true"></canvas>
+      <div class="hero-in">
+        <div class="hero-text">
+          <span class="pill s-new in" style="padding: 6px 14px; white-space: normal; animation-delay: .05s;"><span class="dot"></span>Runs on your laptop · no account · nothing uploaded</span>
+          <h1 class="hero-h in" style="margin: 0; font-size: 46px; line-height: 1.05; font-weight: 700; letter-spacing: -0.03em; animation-delay: .15s;">
+            <span class="sr">See every device on your Wi-Fi. Find what's broken.</span>
+            <span aria-hidden="true">See every device on your Wi-Fi.<br><span class="neon mono" style="font-size: .7em; letter-spacing: -0.02em;">{{decoded}}</span></span>
+          </h1>
+          <p class="in" style="margin: 0; font-size: 17px; line-height: 1.6; color: #A9B8C5; animation-delay: .3s;">Join a network and hit Scan. Net Lantern finds every connected device, then traces the path from your Wi-Fi to the internet and shows which layer is failing.</p>
+          <div class="in hero-btns" style="display: flex; flex-wrap: wrap; gap: 12px; animation-delay: .45s;">
+            <a class="btn btn-primary" href="#download">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path></svg>
+              Download for Windows
+            </a>
+            <a class="btn btn-ghost" href="#demo">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="2"></circle><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4"></path></svg>
+              Watch a scan
+            </a>
+          </div>
+          <div class="mono in hero-term" role="img" aria-label="Example terminal: running netlantern --scan-once finds 14 devices in 2.8 seconds" style="font-size: 13px; line-height: 22px; color: #93A4B3; background: rgba(7,11,16,.4); border: 1px solid #1C2733; border-radius: 10px; padding: 12px 14px; height: 136px; white-space: nowrap; overflow: hidden; animation-delay: .6s;">
+            <div style="height: 22px; overflow: hidden;"><span style="color: #46C2E8;">$</span> {{term.cmd}}<span class="cursor" aria-hidden="true" style="visibility: {{term.typingCur}};"></span></div>
+            <div style="height: 22px; overflow: hidden;">{{term.scan}}</div>
+            <div style="height: 22px; overflow: hidden; color: #56D364;">{{term.l1}}</div>
+            <div style="height: 22px; overflow: hidden; color: #E3B341;">{{term.l2}}</div>
+            <div style="height: 22px; overflow: hidden; visibility: {{term.promptDisp}};"><span style="color: #46C2E8;">$</span> <span class="cursor" aria-hidden="true"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="hero-hint">
+        <span class="dot" style="color: #FF5C5C;"></span>
+        <span>{{hero.hint}}</span>
+        <span style="margin-left: auto; color: #E6EDF3;">Problems found {{hero.found}} of 6</span>
+      </div>
+    </section>
+
+    <section class="wrap" aria-label="Facts">
+      <div data-rv="facts" class="panel hud rv {{h.facts}}" style="margin-top: 32px; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); overflow: visible;">
+        <div class="fact"><span class="mono neon" style="font-size: 32px; font-weight: 600;">0</span><span style="color: #A9B8C5; font-size: 14px;">router passwords needed</span></div>
+        <div class="fact"><span class="mono neon" style="font-size: 32px; font-weight: 600;">{{count.files}}</span><span style="color: #A9B8C5; font-size: 14px;">small installer, about 5 MB</span></div>
+        <div class="fact"><span class="mono neon" style="font-size: 32px; font-weight: 600;">{{count.layers}}</span><span style="color: #A9B8C5; font-size: 14px;">layers traced, in order</span></div>
+        <div class="fact" style="border-right: 0;"><span class="mono neon" style="font-size: 32px; font-weight: 600;">{{count.local}}%</span><span style="color: #A9B8C5; font-size: 14px;">on your laptop, nothing uploaded</span></div>
+      </div>
+    </section>
+
+    <div data-rv="ticker" class="rv {{h.ticker}}" style="padding: 40px 0 0;">
+      <div class="ticker mono" style="font-size: 13px; color: #93A4B3;" aria-label="Example monitor log">
+        <div class="ticker-track">
+          <span><span style="color: #56D364;">●</span> 14:05:12  ping 192.168.1.1  2 ms</span>
+          <span><span style="color: #56D364;">●</span> 14:05:12  dns example.com  24 ms</span>
+          <span><span style="color: #46C2E8;">●</span> 14:05:13  mdns  _ipp._tcp  HP-LaserJet</span>
+          <span><span style="color: #FF7B72;">●</span> 14:05:14  ping 192.168.1.40  timeout</span>
+          <span><span style="color: #56D364;">●</span> 14:05:14  http nas:5000  200 OK</span>
+          <span><span style="color: #E3B341;">●</span> 14:05:15  loss 192.168.1.102  10%</span>
+          <span><span style="color: #46C2E8;">●</span> 14:05:16  new device  24:6F:28:3A:9F:21</span>
+          <span><span style="color: #56D364;">●</span> 14:05:17  wifi  -54 dBm  ch 36</span>
+          <span aria-hidden="true"><span style="color: #56D364;">●</span> 14:05:12  ping 192.168.1.1  2 ms</span>
+          <span aria-hidden="true"><span style="color: #56D364;">●</span> 14:05:12  dns example.com  24 ms</span>
+          <span aria-hidden="true"><span style="color: #46C2E8;">●</span> 14:05:13  mdns  _ipp._tcp  HP-LaserJet</span>
+          <span aria-hidden="true"><span style="color: #FF7B72;">●</span> 14:05:14  ping 192.168.1.40  timeout</span>
+          <span aria-hidden="true"><span style="color: #56D364;">●</span> 14:05:14  http nas:5000  200 OK</span>
+          <span aria-hidden="true"><span style="color: #E3B341;">●</span> 14:05:15  loss 192.168.1.102  10%</span>
+          <span aria-hidden="true"><span style="color: #46C2E8;">●</span> 14:05:16  new device  24:6F:28:3A:9F:21</span>
+          <span aria-hidden="true"><span style="color: #56D364;">●</span> 14:05:17  wifi  -54 dBm  ch 36</span>
+        </div>
+      </div>
+    </div>
+
+    <section id="compare" data-sec="compare" class="wrap" style="padding-top: 72px; display: flex; flex-direction: column; gap: 32px;">
+      <div data-rv="compareHead" class="rv wipe {{h.compareHead}}" style="display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px;">
+        <span class="eyebrow">The problem</span>
+        <h2 style="margin: 0; font-size: 46px; line-height: 1.08; font-weight: 700; letter-spacing: -0.02em; max-width: 760px;">Fixing Wi-Fi shouldn't mean guessing</h2>
+      </div>
+      <div data-rv="compare" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px;">
+        <div class="panel rv rv-l {{h.compare}}" style="padding: 26px;">
+          <span class="pill s-down" style="margin-bottom: 8px;">Without Net Lantern</span>
+          <ul class="cmp" style="list-style: none; margin: 0; padding: 0;">
+            <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FF7B72" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" style="flex: none; margin-top: 3px;"><path d="M6 6l12 12M18 6L6 18"></path></svg><span style="color: #A9B8C5;">Hunt for the router password and its admin page</span></li>
+            <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FF7B72" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" style="flex: none; margin-top: 3px;"><path d="M6 6l12 12M18 6L6 18"></path></svg><span style="color: #A9B8C5;">Guess which device is which from a list of MAC addresses</span></li>
+            <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FF7B72" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" style="flex: none; margin-top: 3px;"><path d="M6 6l12 12M18 6L6 18"></path></svg><span style="color: #A9B8C5;">Restart everything and hope the internet comes back</span></li>
+            <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FF7B72" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" style="flex: none; margin-top: 3px;"><path d="M6 6l12 12M18 6L6 18"></path></svg><span style="color: #A9B8C5;">Find out the printer is offline when you need to print</span></li>
+          </ul>
+        </div>
+        <div class="panel hud rv rv-s {{h.compare}}" style="padding: 26px; border-color: #2F4458; transition-delay: 150ms; box-shadow: 0 0 50px rgba(70,194,232,.08);">
+          <span class="pill s-up" style="margin-bottom: 8px;">With Net Lantern</span>
+          <ul class="cmp" style="list-style: none; margin: 0; padding: 0;">
+            <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#56D364" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; margin-top: 3px;"><path d="M5 12l5 5 9-10"></path></svg><span>Hit Scan. No router login and no admin rights</span></li>
+            <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#56D364" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; margin-top: 3px;"><path d="M5 12l5 5 9-10"></path></svg><span>Devices named by vendor and what they announce, ready to rename</span></li>
+            <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#56D364" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; margin-top: 3px;"><path d="M5 12l5 5 9-10"></path></svg><span>The exact failing layer, with a fix to try</span></li>
+            <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#56D364" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; margin-top: 3px;"><path d="M5 12l5 5 9-10"></path></svg><span>A desktop alert when a device you starred goes offline</span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" data-sec="features" class="wrap" style="padding-top: 72px; padding-bottom: 24px; display: flex; flex-direction: column; gap: 36px;">
+      <div data-rv="featHead" class="rv rv-l wipe {{h.featHead}}" style="display: flex; flex-direction: column; gap: 12px; max-width: 700px;">
+        <span class="eyebrow">Features</span>
+        <h2 style="margin: 0; font-size: 46px; line-height: 1.08; font-weight: 700; letter-spacing: -0.02em;">Everything you need to understand your home network</h2>
+      </div>
+      <div data-rv="features" class="bento">
+
+        <div class="rv {{h.features}}" style="transition-delay: 0ms;">
+          <div class="feat">
+            <div class="vis">
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <span class="pill s-new" style="padding: 6px 12px;">Quick scan · seconds</span>
+                <span class="pill s-warn" style="padding: 6px 12px;">Deep scan · opt-in</span>
+              </div>
+              <div style="height: 6px; background: #1C2733; border-radius: 999px; overflow: hidden;"><div style="height: 6px; width: 72%; background: #46C2E8; box-shadow: 0 0 10px #46C2E8;"></div></div>
+              <span class="mono" style="font-size: 12px; color: #93A4B3;">Listening for mDNS and SSDP…</span>
+            </div>
+            <h3 style="margin: 0; font-size: 20px;">Quick and deep scans</h3>
+            <p style="margin: 0; color: #A9B8C5; line-height: 1.55;">The quick scan finds devices in seconds. The opt-in deep scan checks 100 common ports, reads service banners and guesses each device's OS. Neither needs admin rights.</p>
+          </div>
+        </div>
+
+        <div class="rv {{h.features}}" style="transition-delay: 90ms;">
+          <div class="feat">
+            <div class="vis">
+              <div class="mono" style="font-size: 13px; color: #93A4B3; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;"><span>HP-LaserJet-M110w</span><span style="color: #46C2E8;" aria-hidden="true">→</span></div>
+              <div style="display: flex; align-items: center; gap: 8px; background: #070B10; border: 1px solid #46C2E8; border-radius: 8px; padding: 8px 12px; box-shadow: 0 0 16px rgba(70,194,232,.2);">
+                <span style="font-weight: 600;">Printer</span>
+                <span style="margin-left: auto;" class="pill s-up">Saved</span>
+              </div>
+            </div>
+            <h3 style="margin: 0; font-size: 20px;">Name your devices</h3>
+            <p style="margin: 0; color: #A9B8C5; line-height: 1.55;">Unnamed devices show their own name or address. Rename one once and it sticks across scans, so anything new stands out.</p>
+          </div>
+        </div>
+
+        <div class="rv {{h.features}}" style="transition-delay: 180ms;">
+          <div class="feat">
+            <div class="vis">
+              <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                <span class="pill s-up">Wi-Fi</span><span style="color: #4A5D6E;" aria-hidden="true">→</span>
+                <span class="pill s-up">Router</span><span style="color: #4A5D6E;" aria-hidden="true">→</span>
+                <span class="pill s-up">Internet</span><span style="color: #4A5D6E;" aria-hidden="true">→</span>
+                <span class="pill s-down">DNS</span>
+              </div>
+              <span style="font-size: 13px; color: #FF7B72;">DNS is failing. The internet itself is up.</span>
+            </div>
+            <h3 style="margin: 0; font-size: 20px;">Find the failing layer</h3>
+            <p style="margin: 0; color: #A9B8C5; line-height: 1.55;">Internet down or slow? Net Lantern checks your Wi-Fi link, router, internet, DNS and a website in order and tells you which one broke, with a fix to try.</p>
+          </div>
+        </div>
+
+        <div class="rv {{h.features}}" style="transition-delay: 270ms;">
+          <div class="feat">
+            <div class="vis">
+              <div style="display: flex; align-items: flex-end; gap: 6px; height: 70px;" aria-hidden="true">
+                <span style="flex: 1; height: 50%; background: #2C3E50; border-radius: 3px 3px 0 0;"></span>
+                <span style="flex: 1; height: 15%; background: #2C3E50; border-radius: 3px 3px 0 0;"></span>
+                <span style="flex: 1; height: 8%; background: #2C3E50; border-radius: 3px 3px 0 0;"></span>
+                <span style="flex: 1; height: 100%; background: #46C2E8; border-radius: 3px 3px 0 0; box-shadow: 0 0 14px rgba(70,194,232,.6);"></span>
+                <span style="flex: 1; height: 15%; background: #2C3E50; border-radius: 3px 3px 0 0;"></span>
+                <span style="flex: 1; height: 8%; background: #2C3E50; border-radius: 3px 3px 0 0;"></span>
+                <span style="flex: 1; height: 60%; background: #2C3E50; border-radius: 3px 3px 0 0;"></span>
+              </div>
+              <span class="mono" style="font-size: 12px; color: #93A4B3;">-54 dBm · channel 36 · 2 neighbours</span>
+            </div>
+            <h3 style="margin: 0; font-size: 20px;">Wi-Fi quality</h3>
+            <p style="margin: 0; color: #A9B8C5; line-height: 1.55;">Signal strength, your channel and how crowded nearby channels are, so you know when the Wi-Fi itself is the problem.</p>
+          </div>
+        </div>
+
+        <div class="rv {{h.features}}" style="transition-delay: 360ms;">
+          <div class="feat">
+            <div class="vis">
+              <svg viewBox="0 0 300 70" preserveAspectRatio="none" style="width: 100%; height: 70px; display: block;" aria-hidden="true">
+                <polyline points="0,52 25,50 50,54 75,49 100,51 125,48 150,50 170,12 185,8 200,40 225,50 250,49 275,52 300,50" fill="none" stroke="#46C2E8" stroke-width="2" vector-effect="non-scaling-stroke"></polyline>
+                <circle cx="185" cy="8" r="4" fill="#E3B341"></circle>
+              </svg>
+              <span style="font-size: 13px; color: #E3B341;">Latency spike · alert sent · recovered in 3 min</span>
+            </div>
+            <h3 style="margin: 0; font-size: 20px;">Monitoring and alerts</h3>
+            <p style="margin: 0; color: #A9B8C5; line-height: 1.55;">Keeps watching after the scan. Desktop alerts when a starred device goes offline, your internet goes down or slows, or a new device joins.</p>
+          </div>
+        </div>
+
+        <div class="rv {{h.features}}" style="transition-delay: 450ms;">
+          <div class="feat">
+            <div class="vis" style="padding: 8px;">
+              <svg viewBox="0 0 300 100" style="width: 100%; height: 100px; display: block;" aria-hidden="true">
+                <g stroke="#2C3E50" stroke-width="1.5">
+                  <line x1="150" y1="55" x2="60" y2="25"></line><line x1="150" y1="55" x2="60" y2="85"></line>
+                  <line x1="150" y1="55" x2="240" y2="25"></line><line x1="150" y1="55" x2="240" y2="85"></line>
+                  <line x1="150" y1="55" x2="100" y2="12"></line><line x1="150" y1="55" x2="205" y2="92"></line>
+                </g>
+                <line x1="150" y1="55" x2="30" y2="55" stroke="#FF7B72" stroke-width="1.5" stroke-dasharray="4 4"></line>
+                <circle cx="150" cy="55" r="12" fill="#0D141B" stroke="#56D364" stroke-width="3"></circle>
+                <circle cx="60" cy="25" r="7" fill="#0D141B" stroke="#56D364" stroke-width="2"></circle>
+                <circle cx="60" cy="85" r="7" fill="#0D141B" stroke="#56D364" stroke-width="2"></circle>
+                <circle cx="240" cy="25" r="7" fill="#0D141B" stroke="#56D364" stroke-width="2"></circle>
+                <circle cx="240" cy="85" r="7" fill="#0D141B" stroke="#E3B341" stroke-width="2"></circle>
+                <circle cx="100" cy="12" r="7" fill="#0D141B" stroke="#46C2E8" stroke-width="2"></circle>
+                <circle cx="205" cy="92" r="7" fill="#0D141B" stroke="#56D364" stroke-width="2"></circle>
+                <circle cx="30" cy="55" r="7" fill="#0D141B" stroke="#FF7B72" stroke-width="2"></circle>
+              </svg>
+            </div>
+            <h3 style="margin: 0; font-size: 20px;">Network map</h3>
+            <p style="margin: 0; color: #A9B8C5; line-height: 1.55;">Every device drawn around your router and colored by status. Click one for details. Open it from your phone's browser too.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="story" data-sec="story" data-story="1" class="wrap story" style="margin-top: 56px;">
+      <div class="story-pin">
+        <div style="flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 10px;">
+          <span class="eyebrow">Scan story</span>
+          <h2 style="margin: 0 0 8px; font-size: 42px; line-height: 1.08; font-weight: 700; letter-spacing: -0.02em;">One scan, four steps</h2>
+          <sc-for list="{{story.steps}}" as="st" hint-placeholder-count="4">
+            <div class="{{st.cls}}">
+              <span class="step-n" style="width: 40px; height: 40px; font-size: 13px;">{{st.n}}</span>
+              <div style="flex: 1 1 auto; min-width: 0;">
+                <strong style="font: 600 18px 'Space Grotesk', sans-serif;">{{st.title}}</strong>
+                <p style="margin: 4px 0 0; color: #A9B8C5; font-size: 14px; line-height: 1.5;">{{st.text}}</p>
+                <div class="sbar"><i style="width: {{st.fill}}%;"></i></div>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+
+        <div class="panel hud stage" style="flex: 1 1 520px;" aria-live="polite">
+          <sc-if value="{{story.s0}}" hint-placeholder-val="{{ true }}">
+            <div class="pop" style="display: flex; flex-direction: column; gap: 14px;">
+              <div style="display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                <span class="mono" style="font-size: 13px; color: #93A4B3;">PING SWEEP · 192.168.1.0/24</span>
+                <span class="mono neon" style="font-size: 13px;">{{story.found}} devices answered</span>
+              </div>
+              <div class="cells" aria-hidden="true">
+                <sc-for list="{{story.cells}}" as="c" hint-placeholder-count="64">
+                  <span class="cell" style="background: {{c.bg}}; box-shadow: {{c.glow}};"></span>
+                </sc-for>
+              </div>
+              <p class="mono" style="margin: 0; font-size: 13px; color: #93A4B3;">Each square is one address. Lit squares answered.</p>
+            </div>
+          </sc-if>
+          <sc-if value="{{story.s1}}" hint-placeholder-val="{{ false }}">
+            <div style="display: flex; flex-direction: column; gap: 10px;">
+              <span class="mono" style="font-size: 13px; color: #93A4B3;">IDENTIFY · MAC VENDOR + mDNS + SSDP + NetBIOS</span>
+              <div class="devrow pop" style="animation-delay: 0s;"><span style="flex: 1 1 auto;"><strong style="font-size: 14px;">Home Router</strong><span class="mono" style="display: block; font-size: 12px; color: #93A4B3;">50:C7:BF · TP-Link · gateway</span></span><span class="pill s-up"><span class="dot"></span>Router</span></div>
+              <div class="devrow pop" style="animation-delay: .08s;"><span style="flex: 1 1 auto;"><strong style="font-size: 14px;">HP-LaserJet-M110w</strong><span class="mono" style="display: block; font-size: 12px; color: #93A4B3;">A0:D3:C1 · HP · _ipp._tcp</span></span><span class="pill s-down"><span class="dot"></span>Printer</span></div>
+              <div class="devrow pop" style="animation-delay: .16s;"><span style="flex: 1 1 auto;"><strong style="font-size: 14px;">SAMSUNG-TV-QN65</strong><span class="mono" style="display: block; font-size: 12px; color: #93A4B3;">8C:79:F5 · Samsung · SSDP</span></span><span class="pill s-up"><span class="dot"></span>TV</span></div>
+              <div class="devrow pop" style="animation-delay: .24s;"><span style="flex: 1 1 auto;"><strong style="font-size: 14px;">DS220plus</strong><span class="mono" style="display: block; font-size: 12px; color: #93A4B3;">00:11:32 · Synology · _smb._tcp</span></span><span class="pill s-up"><span class="dot"></span>NAS</span></div>
+              <div class="devrow pop" style="animation-delay: .32s;"><span style="flex: 1 1 auto;"><strong style="font-size: 14px;">192.168.1.88</strong><span class="mono" style="display: block; font-size: 12px; color: #93A4B3;">24:6F:28 · Espressif · no name yet</span></span><span class="pill s-new"><span class="dot"></span>New</span></div>
+            </div>
+          </sc-if>
+          <sc-if value="{{story.s2}}" hint-placeholder-val="{{ false }}">
+            <div style="display: flex; flex-direction: column; gap: 16px;">
+              <span class="mono" style="font-size: 13px; color: #93A4B3;">TRACE · LAYER BY LAYER</span>
+              <div class="layers">
+                <div class="layer pop" style="animation-delay: 0s;"><span class="mono" style="font-size: 12px; color: #93A4B3;">01</span><strong>Wi-Fi</strong><span class="pill s-up" style="align-self: flex-start;">Pass</span></div>
+                <div class="layer pop" style="animation-delay: .1s;"><span class="mono" style="font-size: 12px; color: #93A4B3;">02</span><strong>Router</strong><span class="pill s-up" style="align-self: flex-start;">Pass</span></div>
+                <div class="layer pop" style="animation-delay: .2s;"><span class="mono" style="font-size: 12px; color: #93A4B3;">03</span><strong>Internet</strong><span class="pill s-up" style="align-self: flex-start;">Pass</span></div>
+                <div class="layer pop" style="animation-delay: .3s; border-color: #C2504A; box-shadow: 0 0 28px rgba(255,123,114,0.28);"><span class="mono" style="font-size: 12px; color: #93A4B3;">04</span><strong>DNS</strong><span class="pill s-down" style="align-self: flex-start;">Failed</span></div>
+                <div class="layer pop" style="animation-delay: .4s;"><span class="mono" style="font-size: 12px; color: #93A4B3;">05</span><strong>Website</strong><span class="pill s-idle" style="align-self: flex-start;">Not checked</span></div>
+              </div>
+              <div class="pop" style="animation-delay: .5s; background: rgba(7,11,16,.7); border: 1px solid #1C2733; border-radius: 12px; padding: 16px;">
+                <strong style="font: 600 20px 'Space Grotesk', sans-serif;">DNS is failing</strong>
+                <p style="margin: 6px 0 0; color: #A9B8C5; line-height: 1.55;">The internet is up, but names don't resolve. Try setting DNS to 1.1.1.1.</p>
+              </div>
+            </div>
+          </sc-if>
+          <sc-if value="{{story.s3}}" hint-placeholder-val="{{ false }}">
+            <div style="display: flex; flex-direction: column; gap: 16px;">
+              <span class="mono" style="font-size: 13px; color: #93A4B3;">MONITOR · ALERT · INCIDENT</span>
+              <div class="pop" style="align-self: flex-end; max-width: 360px; background: #1B2530; border: 1px solid #2C3E50; border-radius: 12px; padding: 14px 16px; box-shadow: 0 16px 40px rgba(0,0,0,.5), 0 0 30px rgba(255,123,114,.15);">
+                <span class="mono" style="font-size: 12px; color: #93A4B3;">Net Lantern · now</span>
+                <strong style="display: block; margin-top: 2px;">Printer went offline</strong>
+                <span style="font-size: 13px; color: #A9B8C5;">192.168.1.40 hasn't replied for 2 minutes.</span>
+              </div>
+              <div class="mono" style="display: flex; flex-direction: column; gap: 10px; font-size: 13px;">
+                <span class="pop" style="animation-delay: .15s;"><span style="color: #93A4B3;">13:57</span>  <span style="color: #93A4B3;">last reply</span></span>
+                <span class="pop" style="animation-delay: .3s;"><span style="color: #93A4B3;">13:59</span>  <span style="color: #FF7B72;">detected</span></span>
+                <span class="pop" style="animation-delay: .45s;"><span style="color: #93A4B3;">13:59</span>  <span style="color: #46C2E8;">alerted</span></span>
+                <span class="pop" style="animation-delay: .6s;"><span style="color: #93A4B3;">13:59</span>  <span style="color: #E3B341;">affected: printing only</span></span>
+                <span class="pop" style="animation-delay: .75s;"><span style="color: #93A4B3;">14:09</span>  <span style="color: #56D364;">recovered</span></span>
+              </div>
+            </div>
+          </sc-if>
+        </div>
+      </div>
+    </section>
+
+    <section id="demo" data-sec="demo" class="wrap" style="padding-top: 64px; padding-bottom: 32px;">
+      <div style="display: flex; flex-wrap: wrap; gap: 40px; align-items: center;">
+        <div data-rv="demoHead" class="rv rv-l wipe {{h.demoHead}}" style="flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 14px;">
+          <span class="eyebrow">Live demo</span>
+          <h2 style="margin: 0; font-size: 44px; line-height: 1.08; font-weight: 700; letter-spacing: -0.02em;">Watch a scan sweep the network</h2>
+          <p style="margin: 0; color: #A9B8C5; font-size: 17px; line-height: 1.6;">Devices appear as Net Lantern finds them, with their name, vendor and status. Unnamed ones show their own name or address until you rename them.</p>
+          <div class="mono" style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #93A4B3;">
+            <span><span style="color: #46C2E8;">01</span>  ping every address</span>
+            <span><span style="color: #46C2E8;">02</span>  read the ARP table</span>
+            <span><span style="color: #46C2E8;">03</span>  listen for mDNS, SSDP and NetBIOS</span>
+            <span><span style="color: #46C2E8;">04</span>  match vendors from MAC addresses</span>
+          </div>
+        </div>
+        <div data-rv="demo" class="panel hud rv rv-s {{h.demo}}" style="flex: 1 1 520px; padding: 20px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 30px 70px rgba(0,0,0,.55), 0 0 60px rgba(70,194,232,.08);" aria-label="Demo scan">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+            <div>
+              <div class="mono" style="font-size: 12px; color: #93A4B3;">Home-WiFi-5G · 192.168.1.0/24</div>
+              <div style="font-size: 18px; font-weight: 600;">{{headline}}</div>
+            </div>
+            <button type="button" class="btn btn-ghost" style="min-height: 44px; padding: 0 16px;" onClick="{{runDemo}}" disabled="{{scanning}}">{{demoLabel}}</button>
+          </div>
+          <div style="height: 4px; background: #1C2733; border-radius: 999px; overflow: hidden;">
+            <div style="height: 4px; background: #46C2E8; box-shadow: 0 0 10px #46C2E8; width: {{pct}}%; transition: width .4s;"></div>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: center;">
+            <div class="radar" style="flex: 1 1 200px;" aria-hidden="true">
+              <span class="ring" style="width: 33%; height: 33%;"></span>
+              <span class="ring" style="width: 66%; height: 66%;"></span>
+              <span class="ring" style="width: 99%; height: 99%;"></span>
+              <span style="position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: #1F2C3A;"></span>
+              <span style="position: absolute; top: 50%; left: 0; right: 0; height: 1px; background: #1F2C3A;"></span>
+              <sc-if value="{{scanning}}" hint-placeholder-val="{{ false }}">
+                <span class="sweep"></span>
+              </sc-if>
+              <span class="blip" style="left: 50%; top: 50%; background: #46C2E8; color: #46C2E8; width: 14px; height: 14px;"></span>
+              <sc-for list="{{blips}}" as="b" hint-placeholder-count="5">
+                <span class="blip" style="left: {{b.x}}%; top: {{b.y}}%; background: {{b.color}}; color: {{b.color}}; opacity: {{b.op}};"></span>
+              </sc-for>
+            </div>
+            <div style="flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 8px; min-height: 290px;" aria-live="polite">
+              <sc-for list="{{found}}" as="d" hint-placeholder-count="6">
+                <div class="devrow">
+                  <span style="flex: 1 1 auto; min-width: 0;">
+                    <strong style="font-weight: 600; font-size: 14px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{d.name}}</strong>
+                    <span class="mono" style="font-size: 12px; color: #93A4B3;">{{d.meta}}</span>
+                  </span>
+                  <span class="{{d.cls}}"><span class="dot"></span>{{d.status}}</span>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="diagnose" data-sec="diagnose" class="wrap" style="padding-top: 64px; padding-bottom: 32px;">
+      <div data-rv="diagnose" class="panel hud rv rv-s {{h.diagnose}}" style="padding: 36px; display: flex; flex-direction: column; gap: 26px;">
+        <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 20px;">
+          <div style="display: flex; flex-direction: column; gap: 12px; max-width: 620px;">
+            <span class="eyebrow">When something breaks</span>
+            <h2 style="margin: 0; font-size: 40px; line-height: 1.12; font-weight: 700; letter-spacing: -0.02em;">“The internet is down.” Net Lantern traces where.</h2>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;" role="group" aria-label="Example problem">
+            <sc-for list="{{cases}}" as="c" hint-placeholder-count="3">
+              <button type="button" class="{{c.cls}}" aria-pressed="{{c.on}}" onClick="{{c.pick}}">{{c.label}}</button>
+            </sc-for>
+          </div>
+        </div>
+        <div>
+          <div class="dtrack" aria-hidden="true">
+            <span class="dline"></span>
+            <span class="dpacket" style="left: {{packet.left}}%; background: {{packet.color}}; box-shadow: 0 0 16px {{packet.color}};"></span>
+          </div>
+          <div class="layers" aria-live="polite">
+            <sc-for list="{{layers}}" as="l" hint-placeholder-count="5">
+              <div class="layer" style="border-color: {{l.border}}; transform: translateY({{l.lift}}px); box-shadow: {{l.glow}};">
+                <span class="mono" style="font-size: 12px; color: #93A4B3;">{{l.n}}</span>
+                <strong style="font-size: 16px; font-weight: 600;">{{l.name}}</strong>
+                <span class="{{l.cls}}" style="align-self: flex-start;"><span class="dot"></span>{{l.label}}</span>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: flex-start; min-height: 110px;">
+          <div style="flex: 2 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 6px;">
+            <strong style="font: 600 22px 'Space Grotesk', sans-serif;">{{verdict.title}}</strong>
+            <p style="margin: 0; color: #A9B8C5; line-height: 1.6;">{{verdict.body}}</p>
+          </div>
+          <div style="flex: 1 1 260px; min-width: 0; background: rgba(7,11,16,.7); border: 1px solid #1C2733; border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px;">
+            <span class="mono" style="font-size: 12px; color: #93A4B3;">TRY THIS</span>
+            <span style="line-height: 1.5;">{{verdict.fix}}</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="how" data-sec="how" class="wrap" style="padding-top: 64px; padding-bottom: 32px; display: flex; flex-direction: column; gap: 36px;">
+      <div data-rv="howHead" class="rv rv-l wipe {{h.howHead}}" style="display: flex; flex-direction: column; gap: 12px;">
+        <span class="eyebrow">How it works</span>
+        <h2 style="margin: 0; font-size: 46px; font-weight: 700; letter-spacing: -0.02em;">Three steps. No router login.</h2>
+      </div>
+      <div data-rv="how" class="{{h.how}}" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 24px;">
+        <div class="rv {{h.how}}" style="display: flex; flex-direction: column; gap: 12px; transition-delay: 0ms;">
+          <div style="display: flex; align-items: center; gap: 12px;"><span class="step-n">1</span><span class="track-line"><span class="track-fill"></span></span></div>
+          <h3 style="margin: 0; font-size: 22px;">Connect to Wi-Fi</h3>
+          <p style="margin: 0; color: #A9B8C5; line-height: 1.55;">Join the network on your laptop. Net Lantern finds your address, subnet and router on its own.</p>
+        </div>
+        <div class="rv {{h.how}}" style="display: flex; flex-direction: column; gap: 12px; transition-delay: 200ms;">
+          <div style="display: flex; align-items: center; gap: 12px;"><span class="step-n">2</span><span class="track-line"><span class="track-fill" style="transition-delay: .9s;"></span></span></div>
+          <h3 style="margin: 0; font-size: 22px;">Hit Scan</h3>
+          <p style="margin: 0; color: #A9B8C5; line-height: 1.55;">It pings the subnet, reads the ARP table and listens for devices announcing themselves to build the list.</p>
+        </div>
+        <div class="rv {{h.how}}" style="display: flex; flex-direction: column; gap: 12px; transition-delay: 400ms;">
+          <div style="display: flex; align-items: center; gap: 12px;"><span class="step-n">3</span></div>
+          <h3 style="margin: 0; font-size: 22px;">Troubleshoot</h3>
+          <p style="margin: 0; color: #A9B8C5; line-height: 1.55;">Run a diagnosis, check Wi-Fi quality, and leave it watching with alerts.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="audience" data-sec="audience" class="wrap" style="padding-top: 64px; padding-bottom: 24px; display: flex; flex-direction: column; gap: 28px;">
+      <div data-rv="audHead" class="rv rv-l wipe {{h.audHead}}" style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 20px;">
+        <div style="display: flex; flex-direction: column; gap: 12px;">
+          <span class="eyebrow">Who it's for</span>
+          <h2 style="margin: 0; font-size: 46px; font-weight: 700; letter-spacing: -0.02em;">Built for every kind of home and small network</h2>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;" role="tablist" aria-label="Audience">
+          <sc-for list="{{audTabs}}" as="t" hint-placeholder-count="4">
+            <button type="button" role="tab" class="{{t.cls}}" data-tab="{{t.id}}" aria-selected="{{t.on}}" onClick="{{t.pick}}" onKeyDown="{{t.keys}}">{{t.label}}</button>
+          </sc-for>
+        </div>
+      </div>
+      <div data-rv="aud" class="panel hud rv {{h.aud}}" role="tabpanel" aria-label="{{aud.label}}" style="padding: 32px; display: flex; flex-wrap: wrap; gap: 24px 48px; align-items: center;" aria-live="polite">
+        <div style="flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 10px;">
+          <span class="mono neon" style="font-size: 13px;">{{aud.tag}}</span>
+          <h3 style="margin: 0; font-size: 30px;">{{aud.title}}</h3>
+          <p style="margin: 0; color: #A9B8C5; line-height: 1.6;">{{aud.body}}</p>
+        </div>
+        <ul style="flex: 1 1 320px; min-width: 0; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px;">
+          <sc-for list="{{aud.points}}" as="p" hint-placeholder-count="3">
+            <li class="devrow" style="animation: none;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#46C2E8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none;"><path d="M5 12l5 5 9-10"></path></svg><span>{{p}}</span></li>
+          </sc-for>
+        </ul>
+      </div>
+    </section>
+
+    <section id="privacy" class="wrap" style="padding-top: 32px; padding-bottom: 32px;">
+      <div data-rv="privacy" class="panel hud rv {{h.privacy}}" style="padding: 32px; display: flex; flex-wrap: wrap; gap: 24px 40px; align-items: center;">
+        <span class="floaty" style="width: 60px; height: 60px; border-radius: 14px; background: #0D141B; border: 1px solid #2C3E50; display: flex; align-items: center; justify-content: center; color: #46C2E8; flex: none; box-shadow: 0 0 24px rgba(70,194,232,.25); animation: floaty 4s ease-in-out infinite;"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"></path><path d="M9 12l2 2 4-4" stroke-linecap="round"></path></svg></span>
+        <div style="flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 8px;">
+          <h2 style="margin: 0; font-size: 28px;">Runs on your laptop. Your data stays there.</h2>
+          <p style="margin: 0; color: #A9B8C5; line-height: 1.6;">Scan results, device names and history live in a local file on your laptop. Nothing is uploaded. A diagnosis contacts a few public addresses, such as 1.1.1.1, to test your internet, and Net Lantern checks GitHub for new versions only if you say yes. Only scan networks you own or have permission to scan.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="download" data-sec="download" class="wrap" style="padding-top: 56px; padding-bottom: 40px; display: flex; flex-direction: column; gap: 28px;">
+      <div data-rv="dlHead" class="rv rv-l wipe {{h.dlHead}}" style="display: flex; flex-direction: column; gap: 12px;">
+        <span class="eyebrow">Download</span>
+        <h2 style="margin: 0; font-size: 46px; font-weight: 700; letter-spacing: -0.02em;">Get Net Lantern</h2>
+      </div>
+      <div data-rv="download" class="dl">
+        <div class="rv {{h.download}}" style="transition-delay: 0ms;">
+          <div class="feat" style="border-color: #2F4458; flex-direction: row; flex-wrap: wrap; gap: 22px 40px;">
+            <div style="flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 14px;">
+              <span class="pill s-up">Available now</span>
+              <h3 style="margin: 0; font-size: 22px;">Windows 11</h3>
+              <p style="margin: 0; color: #A9B8C5; line-height: 1.55;">A desktop app that lives in your tray and keeps watching. About 5 MB, installs for your user only, no admin rights needed. Open its dashboard from your phone on the same Wi-Fi too.</p>
+              <a class="btn btn-primary" href="https://github.com/VighneshHM/net-lantern/releases/latest">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path></svg>
+                Download for Windows
+              </a>
+            </div>
+            <div style="flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 12px; font-size: 14px; line-height: 1.6; color: #A9B8C5;">
+              <p style="margin: 0;">Net Lantern isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC" the first time you run the installer. Check the file against SHA256SUMS.txt (on the release page), then click <strong style="color: #E6EDF3;">More info</strong> and <strong style="color: #E6EDF3;">Run anyway</strong>.</p>
+              <p style="margin: 0;">Check the download with <code class="mono" style="font-size: 13px; color: #E6EDF3; background: #070B10; border: 1px solid #1C2733; border-radius: 6px; padding: 1px 6px; word-break: break-all;">Get-FileHash .\NetLantern-&lt;version&gt;-setup.exe -Algorithm SHA256</code> and compare it with SHA256SUMS.txt on the release page. The letter case doesn't matter.</p>
+            </div>
+          </div>
+        </div>
+        <div class="rv {{h.download}}" style="transition-delay: 120ms;">
+          <div class="feat">
+            <span class="pill s-warn" style="align-self: flex-start;">Later</span>
+            <h3 style="margin: 0; font-size: 22px;">macOS and Linux</h3>
+            <p style="margin: 0; color: #A9B8C5;">The same app on the same core. Not available yet.</p>
+          </div>
+        </div>
+        <div class="rv {{h.download}}" style="transition-delay: 240ms;">
+          <div class="feat">
+            <span class="pill s-warn" style="align-self: flex-start;">Later</span>
+            <h3 style="margin: 0; font-size: 22px;">Raspberry Pi, always on</h3>
+            <p style="margin: 0; color: #A9B8C5;">Round-the-clock monitoring from a small box on your network. Not available yet.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" data-sec="faq" class="wrap" style="padding-top: 56px; padding-bottom: 24px; display: flex; flex-wrap: wrap; gap: 32px 64px;">
+      <div data-rv="faqHead" class="rv rv-l wipe {{h.faqHead}}" style="flex: 1 1 280px; display: flex; flex-direction: column; gap: 12px;">
+        <span class="eyebrow">FAQ</span>
+        <h2 style="margin: 0; font-size: 46px; font-weight: 700; letter-spacing: -0.02em;">Questions, answered</h2>
+        <p style="margin: 0; color: #A9B8C5; line-height: 1.6;">Short answers about how Net Lantern sees your network.</p>
+      </div>
+      <div data-rv="faq" class="faq rv {{h.faq}}" style="flex: 2 1 520px; min-width: 0; border-top: 1px solid #1C2733;">
+        <details open="{{ true }}">
+          <summary>Do I need my router password?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></summary>
+          <p>No. Net Lantern works from your laptop's own connection: it pings the network, reads your laptop's ARP table and listens for devices announcing themselves.</p>
+        </details>
+        <details>
+          <summary>Will it work on any Wi-Fi?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></summary>
+          <p>It works on any network you join, but only scan networks you own or have permission to scan. Public and office networks often keep devices apart, so you'll see fewer of them there.</p>
+        </details>
+        <details>
+          <summary>Does it need admin rights?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></summary>
+          <p>No. Installing, the quick scan and the deep scan all run as your normal user. The only admin step is optional: Windows asks once to allow phone access through the firewall.</p>
+        </details>
+        <details>
+          <summary>Why does Windows warn me when I run the installer?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></summary>
+          <p>Net Lantern isn't code-signed yet, so SmartScreen doesn't know it. Check the file's checksum against the release page, then choose More info and Run anyway.</p>
+        </details>
+        <details>
+          <summary>Can I use it from my phone?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></summary>
+          <p>Yes. Turn on phone access in Settings and scan the QR code with your phone on the same Wi-Fi. It stays off on networks Windows marks as Public.</p>
+        </details>
+        <details>
+          <summary>Can it show other devices' CPU and memory?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></summary>
+          <p>No. That information lives on each device and isn't visible from your Wi-Fi.</p>
+        </details>
+        <details>
+          <summary>Is anything uploaded?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></summary>
+          <p>No. Results, device names and history stay in a local file on your laptop. A diagnosis contacts a few public addresses to test your internet, and the update check, if you turn it on, asks GitHub for the latest version number.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="wrap" aria-label="Get started" style="padding-top: 40px; padding-bottom: 64px;">
+      <div data-rv="cta" class="panel hud rv rv-s {{h.cta}}" style="overflow: hidden; padding: 56px 32px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 18px;">
+        <div class="ripple" aria-hidden="true"><span></span><span style="animation-delay: 1.5s;"></span><span style="animation-delay: 3s;"></span></div>
+        <h2 style="position: relative; margin: 0; font-size: 52px; line-height: 1.05; font-weight: 700; letter-spacing: -0.03em;">Hit Scan. <span class="neon">See everything.</span></h2>
+        <p style="position: relative; margin: 0; color: #A9B8C5; font-size: 18px; max-width: 560px; line-height: 1.6;">Know what's on your network and why it's slow, without logging into the router.</p>
+        <div style="position: relative; display: flex; gap: 12px; flex-wrap: wrap; justify-content: center;">
+          <a class="btn btn-primary" href="#download">Download for Windows</a>
+          <a class="btn btn-ghost" href="#demo">Watch a scan</a>
+        </div>
+      </div>
+    </section>
+    </main>
+
+    <footer style="border-top: 1px solid #1C2733; margin-top: auto; background: rgba(7,11,16,.7);">
+      <div class="wrap" style="padding-top: 24px; padding-bottom: 24px; display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; align-items: center; color: #93A4B3; font-size: 14px;">
+        <span class="mono" style="display: flex; align-items: center; gap: 8px;"><span class="dot" style="color: #56D364;"></span>Net Lantern · built with Rust and Tauri</span>
+        <a href="https://github.com/VighneshHM/net-lantern" style="min-height: 44px; display: inline-flex; align-items: center;">View on GitHub</a>
+        <span>Copyright © 2026 Net Lantern's author. All rights reserved.</span>
+      </div>
+    </footer>
+  </div>
+
+  <sc-if value="{{showTop}}" hint-placeholder-val="{{ false }}">
+    <button type="button" class="totop" onClick="{{toTop}}" aria-label="Back to top">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"></path></svg>
+    </button>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":7960}}'>
+class Component extends DCLogic {
+  componentDidMount() {
+    this.reduced = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    this.touchUI = !!(window.matchMedia && window.matchMedia("(hover: none)").matches);
+    this.onScroll = () => {
+      if (this.raf) return;
+      this.raf = requestAnimationFrame(() => { this.raf = null; this.applyScroll(); });
+    };
+    window.addEventListener("scroll", this.onScroll, { passive: true });
+    this.onNavResize = () => this.measureNav();
+    window.addEventListener("resize", this.onNavResize);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (!this.gone) this.measureNav(); });
+
+    this.setupTimer = setTimeout(() => {
+      this.startHero();
+      this.applyScroll();
+      this.measureNav();
+      if ("IntersectionObserver" in window) {
+        if (!this.reduced) this.setState({ armed: true });
+        this.observe();
+      }
+      if (!this.reduced) this.decode();
+      this.startTerm();
+    }, 30);
+  }
+
+  componentWillUnmount() {
+    this.gone = true;
+    clearTimeout(this.setupTimer);
+    clearTimeout(this.navLeaveT);
+    clearTimeout(this.focusTimer);
+    [this.timer, this.countTimer, this.decodeTimer, this.diagTimer, this.termTimer].forEach((t) => clearInterval(t));
+    if (this.raf) cancelAnimationFrame(this.raf);
+    if (this.heroCleanup) this.heroCleanup();
+    window.removeEventListener("scroll", this.onScroll);
+    window.removeEventListener("resize", this.onNavResize);
+    if (this.io) this.io.disconnect();
+    if (this.secIo) this.secIo.disconnect();
+  }
+
+  navKeys() {
+    return ["features", "demo", "diagnose", "download", "faq"];
+  }
+
+  measureNav() {
+    const els = this.navEls || {};
+    const m = {};
+    this.navKeys().forEach((k) => {
+      const el = els[k];
+      if (el && el.offsetWidth) m[k] = { x: el.offsetLeft, w: el.offsetWidth };
+    });
+    const prev = (this.state && this.state.navM) || {};
+    if (JSON.stringify(prev) !== JSON.stringify(m)) this.setState({ navM: m });
+  }
+
+  applyScroll() {
+    const doc = document.documentElement;
+    const y = window.scrollY || doc.scrollTop || 0;
+    const max = Math.max(1, doc.scrollHeight - window.innerHeight);
+    const p = Math.min(1, y / max) * 100;
+    const bar = document.querySelector("[data-progress]");
+    if (bar) bar.style.width = p.toFixed(2) + "%";
+    let storyP = 0;
+    const story = document.querySelector("[data-story]");
+    if (story) {
+      const r = story.getBoundingClientRect();
+      const total = r.height - window.innerHeight;
+      storyP = total > 0 ? Math.max(0, Math.min(1, -r.top / total)) : 0;
+      storyP = Math.round(storyP * 200) / 200;
+    }
+    const scrolled = y > 16;
+    const showTop = y > 900;
+    const s = this.state || {};
+    if (s.scrolled !== scrolled || s.showTop !== showTop || s.storyP !== storyP) this.setState({ scrolled: scrolled, showTop: showTop, storyP: storyP });
+  }
+
+  observe() {
+    if (!this.reduced) this.observeReveal();
+    this.observeSections();
+  }
+
+  observeReveal() {
+    this.io = new IntersectionObserver((entries) => {
+      const seen = Object.assign({}, (this.state && this.state.seen) || {});
+      let changed = false;
+      entries.forEach((e) => {
+        if (!e.isIntersecting) return;
+        const key = e.target.getAttribute("data-rv");
+        if (seen[key]) return;
+        seen[key] = true;
+        changed = true;
+        this.io.unobserve(e.target);
+        if (key === "facts") this.countUp();
+        if (key === "demo") this.runDemo();
+        if (key === "diagnose") this.runDiag();
+      });
+      if (changed) this.setState({ seen: seen });
+    }, { threshold: 0.15, rootMargin: "0px 0px -6% 0px" });
+    document.querySelectorAll("[data-rv]").forEach((el) => this.io.observe(el));
+  }
+
+  // Scroll-spy for the nav underline. Sections that have no nav link (scan story, how it works,
+  // who it's for) keep the previous link lit, so the underline never disappears between two links.
+  // Only the hero and the problem section, which sit above the first link, clear it.
+  observeSections() {
+    const holds = { story: true, how: true, audience: true };
+    this.secIo = new IntersectionObserver((entries) => {
+      entries.forEach((e) => {
+        if (!e.isIntersecting) return;
+        const sec = e.target.getAttribute("data-sec");
+        if (holds[sec]) return;
+        this.setState({ active: sec });
+      });
+    }, { rootMargin: "-45% 0px -50% 0px" });
+    document.querySelectorAll("[data-sec]").forEach((el) => this.secIo.observe(el));
+  }
+
+  // The hero terminal: types the command, fills a progress bar, prints the result, shows a new prompt, loops.
+  termFrame(t) {
+    const CMD = "netlantern --scan-once";
+    const typeEnd = 1150, scanA = 1500, scanB = 3100, BLOCKS = 8;
+    const n = Math.floor(Math.min(1, t / typeEnd) * CMD.length);
+    let scan = "";
+    if (t >= scanA) {
+      const p = Math.min(1, (t - scanA) / (scanB - scanA));
+      const filled = Math.round(p * BLOCKS);
+      scan = "scanning 192.168.1.0/24 [" + "█".repeat(filled) + "░".repeat(BLOCKS - filled) + "] " + Math.round(p * 100) + "%";
+    }
+    return {
+      cmd: CMD.slice(0, n),
+      scan: scan,
+      l1: t >= scanB ? "✓ 14 devices · 2.8 s" : "",
+      l2: t >= 3600 ? "+ 1 new device since your last scan" : "",
+      typingCur: t < typeEnd + 300 ? "visible" : "hidden",
+      promptDisp: t >= 3900 ? "visible" : "hidden"
+    };
+  }
+
+  startTerm() {
+    clearInterval(this.termTimer);
+    if (this.reduced) { this.setState({ term: this.termFrame(99999) }); return; }
+    const LOOP = 8600;
+    const t0 = Date.now();
+    let last = "";
+    this.termTimer = setInterval(() => {
+      if (document.hidden) return;
+      const f = this.termFrame((Date.now() - t0) % LOOP);
+      const key = JSON.stringify(f);
+      if (key !== last) { last = key; this.setState({ term: f }); }
+    }, 60);
+  }
+
+  decode() {
+    const target = "Find what's broken.";
+    const glyphs = "!<>-_/[]{}=+*^?#01";
+    const start = Date.now();
+    clearInterval(this.decodeTimer);
+    this.decodeTimer = setInterval(() => {
+      const t = Math.min(1, (Date.now() - start) / 1400);
+      const shown = Math.floor(t * target.length);
+      const text = target.split("").map((ch, i) => (i < shown || ch === " " ? ch : glyphs[Math.floor(Math.random() * glyphs.length)])).join("");
+      this.setState({ decoded: text });
+      if (t >= 1) clearInterval(this.decodeTimer);
+    }, 45);
+  }
+
+  countUp() {
+    const start = Date.now();
+    clearInterval(this.countTimer);
+    this.setState({ countT: 0 });
+    this.countTimer = setInterval(() => {
+      const t = Math.min(1, (Date.now() - start) / 1200);
+      this.setState({ countT: t });
+      if (t >= 1) clearInterval(this.countTimer);
+    }, 40);
+  }
+
+  startHero() {
+    const cv = this.heroEl || document.querySelector("canvas[data-hero]");
+    if (!cv || !cv.getContext) return;
+    const x = cv.getContext("2d");
+    const self = this;
+    const reduce = this.reduced;
+    let W = 1, H = 1, dpr = 1, N = [], E = [], t = 0, w = 0, cAng = 0, px = null, py = null, seen = {};
+    let L = 40, lx = 0, ly = 0;
+    let touching = false, following = false, mode = "sweep", heroOn = true;
+    const LAB = ["DNS not answering", "Weak Wi-Fi signal", "Crowded Wi-Fi channel", "Packet loss to the router", "Router not replying", "Sign-in page blocking the internet"];
+    const X0 = .30, X1 = .98, Y0 = .07, Y1 = .85, COLS = 10, ROWS = 7;
+    const I = [
+      { lab: "Internet", x: .645, y: .0625, r: 9, kind: "ring", side: "right" },
+      { lab: "ISP", x: .651, y: .234, r: 8, kind: "ring", side: "right" },
+      { lab: "Router", x: .639, y: .516, r: 7.5, kind: "router", side: "right" },
+      { lab: "Mesh point", x: .835, y: .33, r: 7.5, kind: "router", side: "right" },
+      { lab: "Mesh point", x: .84, y: .68, r: 7.5, kind: "router", side: "below" },
+      { lab: "Wi-Fi repeater", x: .483, y: .319, r: 7, kind: "repeater", side: "right", relay: 5 },
+      { lab: "Phone hotspot", x: .775, y: .475, r: 6, kind: "hotspot", side: "left", relay: 4 }
+    ];
+    const PARENTS = [[32, "Printer", "above"], [66, "NAS", "right"], [8, "Smart hub", "right"], [62, "Game console", "right"], [59, "Speaker", "right"]];
+
+    function seed() {
+      let s = 11;
+      function r() { s = (s * 9301 + 49297) % 233280; return s / 233280; }
+      N = [];
+      const cw = (X1 - X0) / COLS, ch = (Y1 - Y0) / ROWS;
+      for (let j = 0; j < ROWS; j++) for (let i = 0; i < COLS; i++) { N.push({ x: X0 + (i + .15 + r() * .7) * cw, y: Y0 + (j + .15 + r() * .7) * ch, r: 2.4 + r() * 2.0 }); }
+      let hub = 0, hd = 9;
+      N.forEach(function (n, k) { const d = Math.hypot(n.x - .66, n.y - .47); if (d < hd) { hd = d; hub = k; } });
+      N[hub].hub = 1;
+      const BAD = [12, 6, 49, 42, 54, 65];
+      let k = 0;
+      BAD.forEach(function (i) { if (i === hub) i = (i + 1) % N.length; N[i].bad = 1; N[i].r = 5; N[i].lab = LAB[k++]; });
+      PARENTS.forEach(function (p) { const n = N[p[0]]; n.parent = 1; n.r = 5.8; n.plab = p[1]; n.side = p[2]; });
+    }
+    function dist(a, b) { return Math.hypot((a.x - b.x) * W, (a.y - b.y) * H); }
+    function orient(p, q, r) { return Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)); }
+    function crosses(a, b, c, d) { return orient(a, b, c) !== orient(a, b, d) && orient(c, d, a) !== orient(c, d, b); }
+    function wire() {
+      const bb = [[I[0], I[1]], [I[1], I[2]], [I[2], I[3]], [I[2], I[4]]];
+      E = bb.map(function (s) { return [s[0], s[1], 1.6, 0]; });
+      const routers = [I[2], I[3], I[4]];
+      function nearestRouter(n) {
+        let best = routers[0], bd = Infinity;
+        routers.forEach(function (rt) { const d = dist(n, rt); if (d < bd) { bd = d; best = rt; } });
+        return best;
+      }
+      function crossesBackbone(a, b) { return bb.some(function (s) { if (s[0] === a || s[0] === b || s[1] === a || s[1] === b) return false; return crosses(a, b, s[0], s[1]); }); }
+      function segDist(p, a, b) {
+        const ax = a.x * W, ay = a.y * H, dx = b.x * W - ax, dy = b.y * H - ay, qx = p.x * W, qy = p.y * H;
+        let u = ((qx - ax) * dx + (qy - ay) * dy) / (dx * dx + dy * dy);
+        u = Math.max(0, Math.min(1, u));
+        return Math.hypot(qx - ax - u * dx, qy - ay - u * dy);
+      }
+      function cleanUplink(rl) {
+        const rs = routers.slice().sort(function (p, q) { return dist(rl, p) - dist(rl, q); });
+        for (let k = 0; k < rs.length; k++) {
+          const rt = rs[k];
+          if (crossesBackbone(rl, rt)) continue;
+          if (N.some(function (n) { return segDist(n, rl, rt) < n.r + 5; })) continue;
+          return rt;
+        }
+        return rs[0];
+      }
+      const role = {};
+      PARENTS.forEach(function (p) { role[p[0]] = "parent"; });
+      [I[5], I[6]].forEach(function (rl) {
+        E.push([rl, cleanUplink(rl), 1.3, 1]);
+        const c = [];
+        N.forEach(function (n, i) { if (role[i] || n.hub || n.bad) return; c.push([dist(n, rl), i]); });
+        c.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+        let got = 0;
+        for (let q = 0; q < c.length && got < rl.relay; q++) {
+          const i = c[q][1];
+          if (crossesBackbone(N[i], rl)) continue;
+          role[i] = "relay";
+          E.push([N[i], rl, 1, 1]);
+          got++;
+        }
+      });
+      const kids = PARENTS.map(function () { return 0; });
+      const printerKids = [];
+      let total = 0, badKids = 0, progress = true;
+      while (progress && total < 28) {
+        progress = false;
+        PARENTS.forEach(function (p, pi) {
+          if (total >= 28 || kids[pi] >= 6) return;
+          const pn = N[p[0]];
+          let bestI = -1, bd = Infinity;
+          N.forEach(function (n, i) {
+            if (role[i] || n.hub) return;
+            if (n.bad && badKids >= 3) return;
+            const d = dist(n, pn);
+            if (d > 220 || d >= bd) return;
+            if (crossesBackbone(n, pn)) return;
+            bd = d; bestI = i;
+          });
+          if (bestI < 0) return;
+          role[bestI] = "child";
+          if (pi === 0) printerKids.push(bestI);
+          kids[pi]++; total++;
+          if (N[bestI].bad) badKids++;
+          E.push([N[bestI], pn, 1, 0]);
+          progress = true;
+        });
+      }
+      PARENTS.forEach(function (p) { E.push([N[p[0]], nearestRouter(N[p[0]]), 1.3, 0]); });
+      printerKids.forEach(function (i) {
+        const n = N[i];
+        let best = routers[0], bs = Infinity;
+        routers.forEach(function (rt) {
+          const sc = (crossesBackbone(n, rt) ? 100 : 0) + N.filter(function (m) { return m !== n && segDist(m, n, rt) < m.r + 5; }).length + dist(n, rt) / 100;
+          if (sc < bs) { bs = sc; best = rt; }
+        });
+        E.push([n, best, 1, 0]);
+      });
+      const direct = [];
+      N.forEach(function (n, i) { if (!role[i]) { E.push([n, nearestRouter(n), 1, 0]); direct.push(i); } });
+      const pairs = [];
+      direct.forEach(function (a, ai) {
+        direct.forEach(function (b, bi) {
+          if (bi <= ai) return;
+          const d = dist(N[a], N[b]);
+          if (d >= 80) pairs.push([d, a, b]);
+        });
+      });
+      pairs.sort(function (p, q) { return p[0] - q[0] || p[1] - q[1] || p[2] - q[2]; });
+      const used = {};
+      let peers = 0;
+      for (let q = 0; q < pairs.length && peers < 5; q++) {
+        const a = pairs[q][1], b = pairs[q][2];
+        if (used[a] || used[b] || crossesBackbone(N[a], N[b])) continue;
+        used[a] = 1; used[b] = 1; peers++;
+        E.push([N[a], N[b], 1, 0]);
+      }
+    }
+    function norm(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
+    function sweepAt() { return -0.45 + Math.sin(t * .0004) * .63; }
+    function rr(a, b, c, d, rad) { x.beginPath(); if (x.roundRect) x.roundRect(a, b, c, d, rad); else x.rect(a, b, c, d); }
+    function drawLantern() {
+      const u = L;
+      x.lineWidth = Math.max(1, u * .045);
+      x.strokeStyle = "#374151";
+      x.fillStyle = "#1F2937";
+      x.beginPath(); x.arc(lx, ly - u * .5, u * .1, 0, 6.283); x.stroke();
+      x.beginPath(); x.moveTo(lx - u * .15, ly - u * .4); x.lineTo(lx + u * .15, ly - u * .4); x.lineTo(lx + u * .26, ly - u * .29); x.lineTo(lx - u * .26, ly - u * .29); x.closePath(); x.fill(); x.stroke();
+      rr(lx - u * .23, ly - u * .29, u * .46, u * .57, u * .06); x.fill(); x.stroke();
+      const g = x.createRadialGradient(lx, ly, 0, lx, ly, u * .26);
+      g.addColorStop(0, "#FCD34D"); g.addColorStop(1, "#F59E0B");
+      x.fillStyle = g;
+      rr(lx - u * .15, ly - u * .22, u * .3, u * .44, u * .04); x.fill();
+      x.fillStyle = "#1F2937";
+      rr(lx - u * .29, ly + u * .28, u * .58, u * .1, u * .03); x.fill(); x.stroke();
+    }
+    function draw() {
+      x.clearRect(0, 0, W, H);
+      const half = .19, len = Math.max(W, H) * 1.15, sw = sweepAt();
+      if (px !== null) { const ca = Math.atan2(py - ly, px - lx); if (w < .02) cAng = sw; cAng += norm(ca - cAng) * .2; }
+      w += ((px !== null ? 1 : 0) - w) * .1; if (w < .001) w = 0;
+      const ang = sw + w * norm(cAng - sw);
+      let reach = len;
+      if (px !== null || w > 0) { const cr = px !== null ? Math.min(len, Math.hypot(px - lx, py - ly) * 1.35 + 120) : len; reach = len + (cr - len) * w; }
+      const gs = L * .15, pa = ang + Math.PI / 2, ox = Math.cos(pa) * gs, oy = Math.sin(pa) * gs;
+      x.fillStyle = "rgba(245,158,11," + (.09 + .05 * w) + ")";
+      x.beginPath(); x.moveTo(lx - ox, ly - oy);
+      x.lineTo(lx + Math.cos(ang - half) * reach, ly + Math.sin(ang - half) * reach);
+      x.lineTo(lx + Math.cos(ang + half) * reach, ly + Math.sin(ang + half) * reach);
+      x.lineTo(lx + ox, ly + oy); x.closePath(); x.fill();
+      function lit(n) { const X = n.x * W, Y = n.y * H, a = Math.atan2(Y - ly, X - lx), d = Math.abs(norm(a - ang)); if (Math.hypot(X - lx, Y - ly) > reach) return 0; return Math.max(0, 1 - d / half); }
+      E.forEach(function (e) { const a = e[0], b = e[1], l = Math.max(lit(a), lit(b)); x.strokeStyle = l > 0 ? "#46C2E8" : "#15303b"; x.globalAlpha = l > 0 ? .4 + .6 * l : 1; x.lineWidth = e[2]; x.setLineDash(e[3] ? [4, 4] : []); x.beginPath(); x.moveTo(a.x * W, a.y * H); x.lineTo(b.x * W, b.y * H); x.stroke(); });
+      x.setLineDash([]);
+      x.globalAlpha = 1;
+      const labels = [];
+      let newFound = false;
+      x.textBaseline = "middle";
+      N.forEach(function (n, i) {
+        const l = lit(n), X = n.x * W, Y = n.y * H;
+        if (n.bad && l > .15) {
+          if (!seen[i]) { seen[i] = 1; newFound = true; }
+          const p = (t % 1300) / 1300; x.strokeStyle = "#FF5C5C"; x.globalAlpha = (1 - p) * .85 * l; x.lineWidth = 2; x.beginPath(); x.arc(X, Y, n.r + 4 + p * 16, 0, 6.283); x.stroke(); x.globalAlpha = 1; labels.push([n, X, Y, l]);
+        }
+        x.fillStyle = n.bad ? (l > .15 ? "#FF5C5C" : "#4a2a2c") : (l > 0 ? "#3DDC84" : "#1f3d2c");
+        x.globalAlpha = l > 0 ? .55 + .45 * l : 1; x.beginPath(); x.arc(X, Y, n.r + (l > 0 ? 1.6 * l : 0), 0, 6.283); x.fill(); x.globalAlpha = 1;
+        if (n.parent) {
+          x.font = "500 11px sans-serif";
+          x.fillStyle = l > 0 ? "#E6EDF3" : "#93A4B3";
+          if (n.side === "above") { x.textAlign = "center"; x.fillText(n.plab, X, Y - n.r - 9); }
+          else if (n.side === "below") { x.textAlign = "center"; x.fillText(n.plab, X, Y + n.r + 10); }
+          else { x.textAlign = "left"; x.fillText(n.plab, X + n.r + 6, Y + .5); }
+          x.textAlign = "left";
+        }
+      });
+      I.forEach(function (n) {
+        const l = lit(n), X = n.x * W, Y = n.y * H;
+        x.globalAlpha = l > 0 ? .55 + .45 * l : 1;
+        x.fillStyle = l > 0 ? "#3DDC84" : "#1f3d2c";
+        x.beginPath(); x.arc(X, Y, n.r + (l > 0 ? 1.2 * l : 0), 0, 6.283); x.fill();
+        x.strokeStyle = l > 0 ? "#46C2E8" : "#2a5566";
+        let ringR = n.r + 4;
+        if (n.kind === "ring") { ringR = n.r + 2; x.lineWidth = 1.2; x.beginPath(); x.arc(X, Y, ringR, 0, 6.283); x.stroke(); }
+        else if (n.kind === "router") { x.lineWidth = 1.4; x.beginPath(); x.arc(X, Y, ringR, 0, 6.283); x.stroke(); }
+        else if (n.kind === "repeater") {
+          x.lineWidth = 1; x.beginPath(); x.arc(X, Y, n.r + 2, 0, 6.283); x.stroke();
+          ringR = n.r + 5; x.lineWidth = 1.2; x.setLineDash([3, 3]); x.beginPath(); x.arc(X, Y, ringR, 0, 6.283); x.stroke(); x.setLineDash([]);
+        } else {
+          ringR = n.r + 3; x.lineWidth = 1.2; x.setLineDash([3, 3]); x.beginPath(); x.arc(X, Y, ringR, 0, 6.283); x.stroke(); x.setLineDash([]);
+        }
+        x.globalAlpha = 1;
+        x.font = "500 11px sans-serif";
+        x.fillStyle = l > 0 ? "#E6EDF3" : "#93A4B3";
+        if (n.side === "left") { x.textAlign = "right"; x.fillText(n.lab, X - ringR - 5, Y + .5); }
+        else if (n.side === "below") { x.textAlign = "center"; x.fillText(n.lab, X, Y + ringR + 10); }
+        else { x.textAlign = "left"; x.fillText(n.lab, X + ringR + 5, Y + .5); }
+        x.textAlign = "left";
+      });
+      x.font = "500 12px sans-serif";
+      labels.forEach(function (q) {
+        const n = q[0], X = q[1], Y = q[2], l = q[3], txt = n.lab, tw = x.measureText(txt).width + 16;
+        let lx2 = X + 10; if (lx2 + tw > W - 6) lx2 = X - 10 - tw;
+        x.globalAlpha = Math.min(1, l * 1.6); x.fillStyle = "#2a1013"; x.strokeStyle = "#5a2326"; x.lineWidth = 1;
+        rr(lx2, Y - 11, tw, 22, 6); x.fill(); x.stroke();
+        x.fillStyle = "#FF8A82"; x.fillText(txt, lx2 + 8, Y + .5); x.globalAlpha = 1;
+      });
+      x.fillStyle = "rgba(245,158,11," + (.10 + .10 * w) + ")";
+      x.beginPath(); x.arc(lx, ly, L * .7, 0, 6.283); x.fill();
+      drawLantern();
+      if (newFound) self.setState({ probFound: Object.keys(seen).length });
+      const m = w > .5 ? "follow" : "sweep";
+      if (m !== mode) { mode = m; self.setState({ heroMode: m }); }
+    }
+    function stacked() { return !!(window.matchMedia && window.matchMedia("(max-width: 760px)").matches); }
+    function inZone(X, Y) { if (stacked()) return true; return X > W * X0 - W * .03 && Y < H * (Y1 + .03); }
+    function setFollow(f) { if (f !== following) { following = f; self.setState({ heroFollow: f }); } }
+    function resize() {
+      const r = cv.getBoundingClientRect();
+      W = Math.max(1, Math.round(r.width));
+      H = Math.max(1, Math.round(r.height));
+      dpr = Math.min(2, window.devicePixelRatio || 1);
+      cv.width = Math.round(W * dpr);
+      cv.height = Math.round(H * dpr);
+      x.setTransform(dpr, 0, 0, dpr, 0, 0);
+      L = Math.max(28, Math.min(48, W * 40 / 1440));
+      // The lantern stands just left of the terminal box, level with its middle, wherever the text wraps.
+      // Layout offsets are used (not bounding boxes) so the entrance animation's transform does not skew them.
+      const sec = cv.parentElement, term = sec && sec.querySelector(".hero-term");
+      let mx = null, my = null;
+      if (!stacked() && term) {
+        let el = term, tx = 0, ty = 0;
+        while (el && el !== sec) { tx += el.offsetLeft; ty += el.offsetTop; el = el.offsetParent; }
+        if (el === sec) { mx = tx; my = ty + term.offsetHeight / 2; }
+      }
+      if (mx !== null) {
+        lx = Math.max(L * .7 + 8, mx - L * .7 - 16);
+        ly = Math.min(Math.round(my), H - L * .4 - 14);
+      } else {
+        lx = Math.max(W * .075, L * .3 + 6);
+        ly = Math.round(H * .8);
+      }
+      wire();
+      if (reduce || !self.heroRaf) draw();
+    }
+    function loop() { t += 16; draw(); self.heroRaf = requestAnimationFrame(loop); }
+    function start() { if (!self.heroRaf && !reduce) self.heroRaf = requestAnimationFrame(loop); }
+    function stop() { if (self.heroRaf) cancelAnimationFrame(self.heroRaf); self.heroRaf = 0; }
+    function pos(e) { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+    function onMove(e) {
+      if (e.pointerType === "touch" && !touching) return;
+      const p = pos(e);
+      if (inZone(p[0], p[1])) { px = p[0]; py = p[1]; cv.style.cursor = "crosshair"; setFollow(true); }
+      else { px = null; cv.style.cursor = ""; setFollow(false); }
+    }
+    function onDown(e) {
+      if (e.pointerType !== "touch") return;
+      const p = pos(e);
+      if (inZone(p[0], p[1])) { touching = true; px = p[0]; py = p[1]; setFollow(true); }
+    }
+    function onUp(e) { if (e.pointerType === "touch") { touching = false; px = null; setFollow(false); } }
+    function onLeave() { if (!touching) { px = null; cv.style.cursor = ""; setFollow(false); } }
+    function onVis() { if (document.hidden || !heroOn) stop(); else start(); }
+
+    seed();
+    if (reduce) t = 900;
+    resize();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { if (!self.gone) resize(); });
+    let ro = null, io = null;
+    if ("ResizeObserver" in window) { ro = new ResizeObserver(resize); ro.observe(cv); }
+    else window.addEventListener("resize", resize);
+    if (!reduce) {
+      cv.addEventListener("pointermove", onMove);
+      cv.addEventListener("pointerdown", onDown);
+      cv.addEventListener("pointerup", onUp);
+      cv.addEventListener("pointercancel", onUp);
+      cv.addEventListener("pointerleave", onLeave);
+      document.addEventListener("visibilitychange", onVis);
+      const sec = cv.closest("[data-hero-sec]");
+      if ("IntersectionObserver" in window && sec) {
+        io = new IntersectionObserver(function (entries) { heroOn = entries[0].isIntersecting; onVis(); });
+        io.observe(sec);
+      }
+      onVis();
+    }
+    this.heroCleanup = () => {
+      stop();
+      if (ro) ro.disconnect(); else window.removeEventListener("resize", resize);
+      if (io) io.disconnect();
+      cv.removeEventListener("pointermove", onMove);
+      cv.removeEventListener("pointerdown", onDown);
+      cv.removeEventListener("pointerup", onUp);
+      cv.removeEventListener("pointercancel", onUp);
+      cv.removeEventListener("pointerleave", onLeave);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }
+
+  devices() {
+    return [
+      { name: "Home Router", meta: "192.168.1.1 · TP-Link", cls: "pill s-up", status: "2 ms", x: 50, y: 50, color: "#56D364" },
+      { name: "My Laptop", meta: "192.168.1.23 · this device", cls: "pill s-up", status: "Online", x: 72, y: 28, color: "#56D364" },
+      { name: "My Phone", meta: "192.168.1.31 · Google", cls: "pill s-up", status: "Online", x: 28, y: 26, color: "#56D364" },
+      { name: "Printer", meta: "192.168.1.40 · HP", cls: "pill s-down", status: "Offline", x: 80, y: 66, color: "#FF7B72" },
+      { name: "SAMSUNG-TV-QN65", meta: "192.168.1.52 · Samsung", cls: "pill s-up", status: "Online", x: 24, y: 70, color: "#56D364" },
+      { name: "192.168.1.88", meta: "Espressif · no name yet", cls: "pill s-new", status: "New", x: 58, y: 84, color: "#46C2E8" }
+    ];
+  }
+
+  runDemo() {
+    if (this.state && this.state.phase === "scanning") return;
+    clearInterval(this.timer);
+    const total = this.devices().length;
+    if (this.reduced) { this.setState({ phase: "done", revealed: total }); return; }
+    let n = 0;
+    this.setState({ phase: "scanning", revealed: 0 });
+    this.timer = setInterval(() => {
+      n++;
+      if (n >= total) {
+        clearInterval(this.timer);
+        this.setState({ phase: "done", revealed: total });
+      } else {
+        this.setState({ revealed: n });
+      }
+    }, 520);
+  }
+
+  cases() {
+    return {
+      slow: {
+        label: "It's slow",
+        states: ["warn", "ok", "ok", "ok", "ok"],
+        title: "Slow because of weak Wi-Fi",
+        body: "Your signal is -82 dBm, so packets are lost before they reach the router, and everything after it slows down.",
+        fix: "Move closer to the router, switch to 5 GHz, or add a mesh point."
+      },
+      dns: {
+        label: "Sites won't load",
+        states: ["ok", "ok", "ok", "fail", "skip"],
+        title: "DNS is failing",
+        body: "You reach the internet (1.1.1.1 answered in 19 ms), but names don't resolve, so websites look down even though the internet is up.",
+        fix: "Restart the router, or set this laptop's DNS to 1.1.1.1."
+      },
+      provider: {
+        label: "Nothing works",
+        states: ["ok", "ok", "fail", "skip", "skip"],
+        title: "Your internet connection is down",
+        body: "Your Wi-Fi and router are fine, but nothing gets past the router. The problem is between your router and your provider.",
+        fix: "Check the modem lights, restart the modem, or check your provider's outage page."
+      }
+    };
+  }
+
+  stopOf(states) {
+    const f = states.indexOf("fail");
+    return f === -1 ? states.length : f + 1;
+  }
+
+  runDiag(key) {
+    const k = key || (this.state && this.state.scase) || "dns";
+    const stop = this.stopOf(this.cases()[k].states);
+    clearInterval(this.diagTimer);
+    if (this.reduced) { this.setState({ scase: k, diagStep: stop, diagRun: false }); return; }
+    let step = 0;
+    this.setState({ scase: k, diagStep: 0, diagRun: true });
+    this.diagTimer = setInterval(() => {
+      step++;
+      if (step >= stop) {
+        clearInterval(this.diagTimer);
+        this.setState({ diagStep: stop, diagRun: false });
+      } else {
+        this.setState({ diagStep: step });
+      }
+    }, 430);
+  }
+
+  renderVals() {
+    const s = Object.assign({
+      phase: "done", revealed: 6, scase: "dns", diagStep: 4, diagRun: false,
+      armed: false, seen: {}, active: "top", scrolled: false, showTop: false, countT: 1,
+      decoded: "Find what's broken.", probFound: 0, heroMode: "sweep", heroFollow: false, navHover: null, navM: {},
+      term: this.termFrame(99999)
+    }, this.state || {});
+    if (!this.heroRefFn) this.heroRefFn = (el) => { if (el) this.heroEl = el; };
+
+    const list = this.devices();
+    const scanning = s.phase === "scanning";
+
+    const keys = ["facts", "ticker", "compareHead", "compare", "featHead", "features", "demoHead", "demo", "diagnose", "howHead", "how", "audHead", "aud", "privacy", "dlHead", "download", "faqHead", "faq", "cta"];
+    const h = {};
+    keys.forEach((k) => { h[k] = s.armed && !s.seen[k] ? "hide" : ""; });
+
+    const navKeyList = this.navKeys();
+    if (!this.heroRefFn) this.heroRefFn = (el) => { if (el) this.heroEl = el; };
+    if (!this.navRefFns) {
+      this.navEls = this.navEls || {};
+      this.navRefFns = {};
+      this.navOnFns = {};
+      navKeyList.forEach((k) => {
+        this.navRefFns[k] = (el) => { if (el) this.navEls[k] = el; };
+        this.navOnFns[k] = () => {
+          clearTimeout(this.navLeaveT);
+          if (!this.state || this.state.navHover !== k) this.setState({ navHover: k });
+        };
+      });
+      this.navOffFn = () => {
+        clearTimeout(this.navLeaveT);
+        this.navLeaveT = setTimeout(() => { this.setState({ navHover: null }); }, 80);
+      };
+    }
+
+    const nav = {};
+    navKeyList.forEach((k) => { nav[k] = s.active === k ? "toplink on" : "toplink"; });
+
+    const target = s.navHover || (navKeyList.indexOf(s.active) !== -1 ? s.active : null);
+    const mm = s.navM || {};
+    let ind;
+    if (target && mm[target]) {
+      this.lastInd = mm[target];
+      ind = { x: mm[target].x, w: mm[target].w, op: 1 };
+    } else {
+      const li = this.lastInd || { x: 0, w: 0 };
+      ind = { x: li.x, w: li.w, op: 0 };
+    }
+
+
+    const audDef = {
+      home: { label: "Home", tag: "FAMILY WI-FI", title: "Know every device in the house", body: "Phones, TVs, speakers and smart plugs pile up fast. See them all, give them names, and spot anything you don't recognise.", points: ["Name devices like \"Mom's iPad\" once", "Get told when a new device joins", "Find out why the Wi-Fi is slow in one room"] },
+      gamer: { label: "Gamers", tag: "LOW LATENCY", title: "Find the lag before the match", body: "Watch latency and packet loss to the internet and see whether the problem is your Wi-Fi, the router or your provider.", points: ["Live latency and loss graph", "Spot a crowded Wi-Fi channel", "Alert when internet latency stays above 100 ms"] },
+      office: { label: "Small office", tag: "SMALL TEAMS", title: "A NOC for a ten-person office", body: "Keep printers, the NAS and the router watched without buying monitoring software or hiring IT.", points: ["Star the printer and the NAS", "Desktop alert when one goes offline", "Incident timeline to show what happened"] },
+      student: { label: "Students", tag: "LEARN NETWORKING", title: "See networking concepts live", body: "ARP, DNS, mDNS and ping stop being theory when you watch them work on your own network.", points: ["Every layer explained in the diagnosis", "Open ports and banners from the deep scan", "A device list you can compare with your router's"] }
+    };
+    const audOrder = Object.keys(audDef);
+    const audKey = s.aud || "home";
+    const audTabs = audOrder.map((k, i) => ({
+      id: k,
+      label: audDef[k].label,
+      on: audKey === k,
+      cls: audKey === k ? "chip on" : "chip",
+      pick: () => this.setState({ aud: k }),
+      keys: (e) => {
+        const n = audOrder.length;
+        let j = i;
+        if (e.key === "ArrowRight") j = (i + 1) % n;
+        else if (e.key === "ArrowLeft") j = (i - 1 + n) % n;
+        else if (e.key === "Home") j = 0;
+        else if (e.key === "End") j = n - 1;
+        else return;
+        e.preventDefault();
+        this.setState({ aud: audOrder[j] });
+        clearTimeout(this.focusTimer);
+        this.focusTimer = setTimeout(() => {
+          const el = document.querySelector("[data-tab=\"" + audOrder[j] + "\"]");
+          if (el) el.focus();
+        }, 0);
+      }
+    }));
+
+    const ease = 1 - Math.pow(1 - s.countT, 3);
+
+    const allCases = this.cases();
+    const cur = allCases[s.scase];
+    const stop = this.stopOf(cur.states);
+    const look = {
+      ok: { cls: "pill s-up", label: "Pass", border: "#1C2733", lift: 0, glow: "none" },
+      warn: { cls: "pill s-warn", label: "Slow", border: "#6B5622", lift: 0, glow: "none" },
+      fail: { cls: "pill s-down", label: "Failed", border: "#C2504A", lift: -6, glow: "0 0 28px rgba(255,123,114,0.28)" },
+      skip: { cls: "pill s-idle", label: "Not checked", border: "#1C2733", lift: 0, glow: "none" },
+      check: { cls: "pill s-new", label: "Tracing", border: "#46C2E8", lift: -4, glow: "0 0 24px rgba(70,194,232,0.3)" },
+      wait: { cls: "pill s-idle", label: "Waiting", border: "#1C2733", lift: 0, glow: "none" }
+    };
+    const names = ["Wi-Fi link", "Router", "Internet", "DNS", "Website"];
+    const layers = names.map((name, i) => {
+      let key;
+      if (!s.diagRun) key = cur.states[i];
+      else if (i < s.diagStep) key = cur.states[i];
+      else if (i === s.diagStep) key = "check";
+      else key = "wait";
+      const l = look[key];
+      return { n: "0" + (i + 1), name: name, cls: l.cls, label: l.label, border: l.border, lift: l.lift, glow: l.glow };
+    });
+    const endState = cur.states[stop - 1];
+    const hasWarn = cur.states.indexOf("warn") !== -1;
+    const packet = s.diagRun
+      ? { left: (((s.diagStep + 0.5) / 5) * 100).toFixed(1), color: "#46C2E8" }
+      : { left: (((stop - 0.5) / 5) * 100).toFixed(1), color: endState === "fail" ? "#FF7B72" : hasWarn ? "#E3B341" : "#56D364" };
+
+    const sp = Math.min(0.9999, s.storyP || 0);
+    const sStep = Math.floor(sp * 4);
+    const sLocal = sp * 4 - sStep;
+    const storyDef = [
+      ["Discover", "Ping every address on your network and read the ARP table to see who answers."],
+      ["Identify", "Match vendors from MAC addresses and pick up names from mDNS, SSDP and NetBIOS."],
+      ["Diagnose", "Check Wi-Fi, router, internet, DNS and a website, and stop at the first failure."],
+      ["Alert", "Keep watching. Raise a desktop alert and build an incident timeline."]
+    ];
+    const lit = sStep > 0 ? 64 : Math.floor(sLocal * 64);
+    const hotCells = [3, 9, 14, 22, 27, 35, 41, 46, 52, 58, 61, 12, 30, 49];
+    const cells = [];
+    for (let i = 0; i < 64; i++) {
+      const on = i < lit;
+      const hot = on && hotCells.indexOf(i) !== -1;
+      cells.push({ bg: hot ? (i === 14 ? "#FF7B72" : "#46C2E8") : on ? "#1E3446" : "#131C26", glow: hot ? "0 0 10px rgba(70,194,232,0.6)" : "none" });
+    }
+    const story = {
+      steps: storyDef.map((d, i) => ({
+        n: "0" + (i + 1),
+        title: d[0],
+        text: d[1],
+        cls: i === sStep ? "sstep on" : "sstep",
+        fill: i < sStep ? 100 : i === sStep ? Math.round(sLocal * 100) : 0
+      })),
+      s0: sStep === 0,
+      s1: sStep === 1,
+      s2: sStep === 2,
+      s3: sStep === 3,
+      cells: cells,
+      found: cells.filter((c, i) => i < lit && hotCells.indexOf(i) !== -1).length
+    };
+
+    const hint = s.heroFollow
+      ? "The lantern follows your cursor"
+      : (this.touchUI ? "Touch the network to aim the lantern" : "Move your cursor over the network to aim the lantern");
+
+    return {
+      story: story,
+      audTabs: audTabs,
+      aud: audDef[audKey],
+      heroRef: this.heroRefFn,
+      hero: { found: s.probFound, hint: hint, mode: s.heroMode },
+      h: h,
+      nav: nav,
+      navRef: this.navRefFns,
+      navOn: this.navOnFns,
+      navOff: this.navOffFn,
+      ind: ind,
+      headerCls: s.scrolled ? "hdr scrolled" : "hdr",
+      showTop: s.showTop,
+      toTop: () => window.scrollTo({ top: 0, behavior: this.reduced ? "auto" : "smooth" }),
+      decoded: s.decoded,
+      term: s.term,
+      count: {
+        files: Math.round(1 * ease),
+        layers: Math.round(5 * ease),
+        local: Math.round(100 * ease)
+      },
+      scanning: scanning,
+      pct: Math.round((s.revealed / list.length) * 100),
+      headline: scanning ? "Scanning… " + s.revealed + " found" : s.revealed + " devices found · 1 new",
+      demoLabel: scanning ? "Scanning…" : "Run demo scan",
+      found: list.slice(0, s.revealed),
+      blips: list.slice(1).map((d, i) => ({ x: d.x, y: d.y, color: d.color, op: i + 1 < s.revealed ? "1" : "0" })),
+      runDemo: () => this.runDemo(),
+      cases: Object.keys(allCases).map((k) => ({
+        label: allCases[k].label,
+        on: s.scase === k,
+        cls: s.scase === k ? "chip on" : "chip",
+        pick: () => this.runDiag(k)
+      })),
+      layers: layers,
+      packet: packet,
+      verdict: s.diagRun
+        ? { title: "Tracing the path…", body: "Checking each layer in order, from your Wi-Fi out to the website.", fix: "Wait for the trace to finish." }
+        : { title: cur.title, body: cur.body, fix: cur.fix }
+    };
+  }
+}
+</script>
+</body>
+</html>
