@@ -382,3 +382,86 @@ test("reduced_motion_draws_one_still_hero_frame", async ({ browser }) => {
   await expect(page.locator("h1")).toContainText("Find what's broken.");
   await ctx.close();
 });
+
+test("sections_appear_in_order", async ({ page }) => {
+  await page.goto("./");
+  const order = await page.evaluate(() => {
+    const ids = ["compare", "features", "how", "audience", "privacy"];
+    return ids.map((id) => {
+      const el = document.getElementById(id);
+      return el ? el.getBoundingClientRect().top + window.scrollY : -1;
+    });
+  });
+  expect(order.every((y) => y >= 0)).toBe(true);
+  expect([...order].sort((a, b) => a - b)).toEqual(order);
+});
+
+test("audience_tabs_switch_with_the_keyboard", async ({ page }) => {
+  await page.goto("./");
+  const tabs = page.getByRole("tab");
+  await expect(tabs).toHaveCount(4);
+  await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel")).toContainText("Know every device in the house");
+  await tabs.nth(0).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tabs.nth(1)).toBeFocused();
+  await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "false");
+  await expect(page.getByRole("tabpanel")).toContainText("Find the lag before the match");
+  await page.keyboard.press("End");
+  await expect(tabs.nth(3)).toBeFocused();
+  await expect(page.getByRole("tabpanel")).toContainText("See networking concepts live");
+  await page.keyboard.press("ArrowRight");
+  await expect(tabs.nth(0)).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(tabs.nth(0)).toBeFocused();
+});
+
+test("page_reads_without_javascript", async ({ browser }) => {
+  const ctx = await browser.newContext({ javaScriptEnabled: false });
+  const page = await ctx.newPage();
+  await page.goto("./");
+  for (const name of [
+    "Fixing Wi-Fi shouldn't mean guessing",
+    "Everything you need to understand your home network",
+    "Three steps. No router login.",
+    "Built for every kind of home and small network",
+    "Runs on your laptop. Your data stays there.",
+  ]) {
+    await expect(page.getByRole("heading", { name })).toBeVisible();
+  }
+  const facts = page.getByLabel("Facts");
+  for (const n of ["0", "1", "5", "100%"]) await expect(facts).toContainText(n);
+  await expect(page.getByText("Find the lag before the match")).toBeVisible();
+  await expect(page.getByText("See networking concepts live")).toBeVisible();
+  await ctx.close();
+});
+
+test("facts_count_up_to_their_final_numbers", async ({ page }) => {
+  await page.goto("./");
+  await page.locator("[data-count]").first().scrollIntoViewIfNeeded();
+  await page.locator("section[aria-label=Facts]").scrollIntoViewIfNeeded();
+  await page.waitForTimeout(1600);
+  const nums = await page.locator("[data-count]").allTextContents();
+  expect(nums).toEqual(["0", "1", "5", "100%"]);
+});
+
+test("sections_show_final_state_under_reduced_motion", async ({ browser }) => {
+  const ctx = await browser.newContext({ reducedMotion: "reduce" });
+  const page = await ctx.newPage();
+  await page.goto("./");
+  await expect(page.locator("html.rv-armed")).toHaveCount(0);
+  await expect(page.locator(".rv.hide")).toHaveCount(0);
+  const dur = await page.locator(".ticker-track").evaluate((e) => getComputedStyle(e).animationName);
+  expect(dur).toBe("none");
+  await ctx.close();
+});
+
+test("ticker_is_duplicated_for_a_seamless_loop_and_hidden_from_readers", async ({ page }) => {
+  await page.goto("./");
+  const t = page.locator(".ticker");
+  await expect(t).toHaveAttribute("aria-label", "Example monitor log");
+  await expect(t.locator("[aria-hidden=true] ")).not.toHaveCount(0);
+  await expect(t.locator(".ticker-track > span")).toHaveCount(16);
+  await expect(t.locator(".ticker-track > span[aria-hidden=true]")).toHaveCount(8);
+});
