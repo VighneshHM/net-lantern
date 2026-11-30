@@ -1,1 +1,5 @@
 crates/netlantern-core/data/oui.tsv text eol=lf
+site/** text eol=lf
+.github/workflows/pages.yml text eol=lf
+site/img/*.png binary
+site/fonts/*.woff2 binary

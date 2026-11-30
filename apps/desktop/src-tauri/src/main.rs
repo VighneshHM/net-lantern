@@ -41,10 +41,9 @@ use tauri::webview::NewWindowResponse;
 use tauri::{
     App, AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent,
 };
-use tauri_plugin_autostart::MacosLauncher;
 use tokio::sync::oneshot;
 
-use crate::autostart::TauriAutostart;
+use crate::autostart::DesktopAutostart;
 use crate::notify::TauriNotifier;
 
 /// The dashboard window's label.
@@ -326,10 +325,6 @@ fn main() {
     let demo = args.demo;
     let built = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_autostart::init(
-            MacosLauncher::LaunchAgent,
-            Some(autostart::ARGS.to_vec()),
-        ))
         .setup(move |app| {
             start(app, data_dir, demo, hidden, options_given);
             Ok(())
@@ -367,6 +362,32 @@ fn main() {
     });
 }
 
+/// Whether to repair the start-at-login entry at start: not in demo mode,
+/// which is for trying the app and must not touch the installed copy's entry.
+fn repair_at_start(demo: &Option<Option<PathBuf>>) -> bool {
+    demo.is_none()
+}
+
+/// The start-at-login switch, with an existing entry pointed at this exe
+/// first when `repair` is set. Failures are logged without the path, which
+/// holds the user name.
+fn start_at_login(repair: bool) -> Option<DesktopAutostart> {
+    let autostart = match DesktopAutostart::for_current_exe() {
+        Ok(autostart) => autostart,
+        Err(e) => {
+            tracing::warn!(kind = ?e.kind(), "cannot find this exe, so start at login is unavailable");
+            return None;
+        }
+    };
+    if !repair {
+        return Some(autostart);
+    }
+    if let Err(e) = autostart.repair() {
+        tracing::warn!(kind = ?e.kind(), "cannot update the start-at-login entry: {e}");
+    }
+    Some(autostart)
+}
+
 /// Starts the server, then adds the tray icon and the window. Runs once, on
 /// the main thread, when the event loop is ready.
 fn start(
@@ -383,6 +404,7 @@ fn start(
         // Runs on the pipe task: hand off and return at once.
         Arc::new(move |url: String| open_window(handle.clone(), Some(url)))
     };
+    let autostart = start_at_login(repair_at_start(&demo));
     let opts = HostOptions {
         backend: match demo {
             Some(scenario) => Backend::Demo {
@@ -394,7 +416,7 @@ fn start(
         port: None,
         dev_origins: Vec::new(),
         notifier: Arc::clone(&notifier) as _,
-        autostart: Some(Arc::new(TauriAutostart::new(handle.clone()))),
+        autostart: autostart.map(|a| Arc::new(a) as _),
         host_kind: HostKind::Desktop,
         logs: Some(LogTaps {
             lines: Arc::new(logging::recent_lines),
@@ -713,6 +735,11 @@ fn open_in_browser(url: Url) {
 /// crate was not used: on Windows it reads the browser's registered command
 /// line and runs that with the URL spliced in.) The error is the
 /// `ShellExecuteW` return code.
+///
+/// `ShellExecuteW` may hand the work to a shell extension, so Microsoft
+/// requires COM on the calling thread: it is set up here (the caller's own
+/// thread) as a single-threaded apartment, and taken down again only if this
+/// call set it up or it was already set up the same way.
 #[cfg(windows)]
 fn shell_open(target: &str) -> Result<(), isize> {
     use std::ffi::c_void;
@@ -728,9 +755,26 @@ fn shell_open(target: &str) -> Result<(), isize> {
             show: i32,
         ) -> *mut c_void;
     }
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CoInitializeEx(reserved: *mut c_void, coinit: u32) -> i32;
+        fn CoUninitialize();
+    }
     const SW_SHOWNORMAL: i32 = 1;
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+    const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
+    const S_OK: i32 = 0;
+    const S_FALSE: i32 = 1;
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let (operation, file) = (wide("open"), wide(target));
+    // SAFETY: the reserved argument must be null; the flags are documented
+    // values.
+    let init = unsafe {
+        CoInitializeEx(
+            std::ptr::null_mut(),
+            COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE,
+        )
+    };
     // SAFETY: both strings are NUL-terminated UTF-16 that outlive the call;
     // null owner, parameters and directory are allowed.
     let result = unsafe {
@@ -743,6 +787,11 @@ fn shell_open(target: &str) -> Result<(), isize> {
             SW_SHOWNORMAL,
         )
     };
+    if init == S_OK || init == S_FALSE {
+        // SAFETY: balances the successful `CoInitializeEx` above, on the
+        // same thread.
+        unsafe { CoUninitialize() };
+    }
     // Success is a value greater than 32.
     let code = result as isize;
     if code > 32 {
@@ -924,6 +973,13 @@ pub fn quit(handle: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn demo_mode_skips_the_start_at_login_repair() {
+        assert!(repair_at_start(&None));
+        assert!(!repair_at_start(&Some(None)));
+        assert!(!repair_at_start(&Some(Some(PathBuf::from("home.toml")))));
+    }
 
     fn os(args: &[&str]) -> Vec<OsString> {
         args.iter().map(OsString::from).collect()
