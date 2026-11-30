@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { findBannedClaims } from "../../site/test/claims.mjs";
 import { collectRequests, heroReady, noHorizontalScroll, pokeDemoAndChips, scrollThrough } from "./helpers";
 
 const ORIGIN = "http://127.0.0.1:47860/";
@@ -411,9 +412,8 @@ test("reduced_motion_draws_one_still_hero_frame", async ({ browser }) => {
   expect(await page.locator("[data-decode]").textContent()).toBe("Find what's broken.");
   await heroReady(page);
   expect(await page.locator("[data-decode]").textContent()).toBe("Find what's broken.");
-  // Nothing to aim, so no aiming hint; the counter stays.
-  await expect(page.locator("[data-hint]")).toBeHidden();
-  await expect(page.locator(".hero-hint")).toContainText(/Problems found \d of 6/);
+  // Nothing to aim and a counter that can never change, so the whole hint line is hidden.
+  await expect(page.locator(".hero-hint")).toBeHidden();
   const cv = page.locator(HERO);
   const a = await cv.evaluate((c) => (c as HTMLCanvasElement).toDataURL());
   await page.waitForTimeout(500);
@@ -904,20 +904,7 @@ test("no_banned_claims", async ({ page }) => {
   // Open every FAQ answer so the whole page text is visible text.
   await page.evaluate(() => document.querySelectorAll("#faq details").forEach((d) => ((d as HTMLDetailsElement).open = true)));
   const text = (await page.locator("body").innerText()).toLowerCase();
-  for (const phrase of [
-    "open source",
-    "requires admin",
-    "needs admin rights to",
-    "raw packets",
-    "packet driver",
-    "traceroute",
-    "open the dashboard",
-    "snmp",
-    "phone app",
-    "scan --quick",
-  ]) {
-    expect(text, phrase).not.toContain(phrase);
-  }
+  expect(findBannedClaims(text)).toEqual([]);
   expect(text).toContain("no admin rights needed");
   // No exclamation marks in the written copy (the hero headline scrambles random characters while it settles).
   const copy = await page.locator("h2, h3, p, li, summary, a, button").allInnerTexts();

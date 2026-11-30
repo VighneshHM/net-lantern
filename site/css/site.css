@@ -397,6 +397,9 @@ main {
 .term-new {
   color: var(--warn);
 }
+.hero-hint[hidden] {
+  display: none;
+}
 .hero-hint {
   position: absolute;
   z-index: 2;

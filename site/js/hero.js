@@ -107,8 +107,9 @@ function startCanvas(sec, cv, term, reduced) {
   function setHint() {
     if (hint) hint.textContent = following ? HINT_FOLLOW : touchUI ? HINT_TOUCH : HINT_IDLE;
   }
-  // Under reduced motion nothing can be aimed, so the hint is hidden; the counter stays.
-  if (reduced && hint) hint.hidden = true;
+  // Under reduced motion nothing can be aimed and the counter can never change, so the whole line is hidden.
+  const hintLine = sec.querySelector(".hero-hint");
+  if (reduced && hintLine) hintLine.hidden = true;
   else setHint();
 
   function rr(a, b, c, d, rad) {
