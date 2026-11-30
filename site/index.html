@@ -3,11 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Net Lantern: see every device on your Wi-Fi</title>
+    <title>Net Lantern: see every device on your Wi-Fi and find what's broken</title>
     <meta
       name="description"
       content="Net Lantern scans your Wi-Fi, lists every device on it and traces the path to the internet to show which layer is failing. It runs on your laptop and uploads nothing."
     />
+    <meta property="og:title" content="Net Lantern: see every device on your Wi-Fi and find what's broken" />
+    <meta property="og:description" content="Net Lantern scans your Wi-Fi, lists every device on it and traces the path to the internet to show which layer is failing. It runs on your laptop and uploads nothing." />
+    <meta property="og:type" content="website" />
+    <!-- Crawlers need an absolute URL, so this one names the live Pages path. -->
+    <meta property="og:image" content="https://vighneshhm.github.io/net-lantern/img/og.png" />
     <meta name="theme-color" content="#070B10" />
     <link rel="icon" type="image/svg+xml" href="img/favicon.svg" />
     <link rel="stylesheet" href="css/tokens.css" />
@@ -448,6 +453,96 @@
             <div class="priv-text">
               <h2>Runs on your laptop. Your data stays there.</h2>
               <p>Scan results, device names and history live in a local file on your laptop. Nothing is uploaded. A diagnosis contacts a few public addresses, such as 1.1.1.1, to test your internet, and Net Lantern checks GitHub for new versions only if you say yes. Only scan networks you own or have permission to scan.</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="download" data-sec="download" class="wrap block">
+          <div class="rv head head-l">
+            <span class="eyebrow">Download</span>
+            <h2>Get Net Lantern</h2>
+          </div>
+          <div class="dl">
+            <div class="rv">
+              <article class="feat dl-main">
+                <div class="dl-col">
+                  <span class="pill s-up">Available now</span>
+                  <h3>Windows 11</h3>
+                  <p>A desktop app that lives in your tray and keeps watching. About 5 MB, installs for your user only, no admin rights needed. Open its dashboard from your phone on the same Wi-Fi too.</p>
+                  <a class="btn btn-primary" href="https://github.com/VighneshHM/net-lantern/releases/latest" rel="noopener">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+                    Download for Windows
+                  </a>
+                </div>
+                <div class="dl-col dl-note">
+                  <p>Net Lantern isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC" the first time you run the installer. Check the file against SHA256SUMS.txt (on the release page), then click <strong>More info</strong> and <strong>Run anyway</strong>.</p>
+                  <p>Check the download with <code class="mono">Get-FileHash .\NetLantern-&lt;version&gt;-setup.exe -Algorithm SHA256</code> and compare it with SHA256SUMS.txt on the release page. The letter case doesn't matter.</p>
+                </div>
+              </article>
+            </div>
+            <div class="rv">
+              <article class="feat">
+                <span class="pill s-warn">Later</span>
+                <h3>macOS and Linux</h3>
+                <p>The same app on the same core. Not available yet.</p>
+              </article>
+            </div>
+            <div class="rv">
+              <article class="feat">
+                <span class="pill s-warn">Later</span>
+                <h3>Raspberry Pi, always on</h3>
+                <p>Round-the-clock monitoring from a small box on your network. Not available yet.</p>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <section id="faq" data-sec="faq" class="wrap block faq-sec">
+          <div class="rv head head-l faq-head">
+            <span class="eyebrow">FAQ</span>
+            <h2>Questions, answered</h2>
+            <p>Short answers about how Net Lantern sees your network.</p>
+          </div>
+          <div class="rv faq">
+            <details open>
+              <summary>Do I need my router password?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></summary>
+              <p>No. Net Lantern works from your laptop's own connection: it pings the network, reads your laptop's ARP table and listens for devices announcing themselves.</p>
+            </details>
+            <details>
+              <summary>Will it work on any Wi-Fi?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></summary>
+              <p>It works on any network you join, but only scan networks you own or have permission to scan. Public and office networks often keep devices apart, so you'll see fewer of them there.</p>
+            </details>
+            <details>
+              <summary>Does it need admin rights?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></summary>
+              <p>No. Installing, the quick scan and the deep scan all run as your normal user. The only admin step is optional: Windows asks once to allow phone access through the firewall.</p>
+            </details>
+            <details>
+              <summary>Why does Windows warn me when I run the installer?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></summary>
+              <p>Net Lantern isn't code-signed yet, so SmartScreen doesn't know it. Check the file's checksum against the release page, then choose More info and Run anyway.</p>
+            </details>
+            <details>
+              <summary>Can I use it from my phone?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></summary>
+              <p>Yes. Turn on phone access in Settings and scan the QR code with your phone on the same Wi-Fi. It stays off on networks Windows marks as Public.</p>
+            </details>
+            <details>
+              <summary>Can it show other devices' CPU and memory?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></summary>
+              <p>No. That information lives on each device and isn't visible from your Wi-Fi.</p>
+            </details>
+            <details>
+              <summary>Is anything uploaded?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></summary>
+              <p>No. Results, device names and history stay in a local file on your laptop. A diagnosis contacts a few public addresses to test your internet, and the update check, if you turn it on, asks GitHub for the latest version number.</p>
+            </details>
+          </div>
+        </section>
+
+        <section class="wrap cta-sec" aria-label="Get started">
+          <div class="panel hud rv rv-s cta">
+            <div class="ripple" aria-hidden="true"><span></span><span style="animation-delay: 1.5s"></span><span style="animation-delay: 3s"></span></div>
+            <h2>Hit Scan. <span class="neon">See everything.</span></h2>
+            <p>Know what's on your network and why it's slow, without logging into the router.</p>
+            <div class="cta-btns">
+              <a class="btn btn-primary" href="#download">Download for Windows</a>
+              <a class="btn btn-ghost" href="#demo">Watch a scan</a>
             </div>
           </div>
         </section>

@@ -2,7 +2,7 @@
 
 Net Lantern shows what's on your Wi-Fi and, when the internet breaks, which layer broke and what to try, all on your own laptop with no account and nothing uploaded.
 
-Version 0.1.0. Windows 11.
+Version 0.1.0. Windows 11. Website: <https://vighneshhm.github.io/net-lantern/>
 
 ![The Net Lantern dashboard](docs/screenshots/dashboard.png)
 

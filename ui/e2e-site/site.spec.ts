@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { collectRequests, heroReady, noHorizontalScroll, pokeDemoAndChips, scrollThrough } from "./helpers";
 
@@ -167,9 +168,14 @@ test("a_clicked_link_does_not_keep_the_underline", async ({ page }) => {
   await page.goto("./");
   await page.evaluate(() => document.fonts.ready);
   const faq = page.getByRole("link", { name: "FAQ", exact: true });
+  // (The click follows the #faq anchor, which moves focus to the target, so the link is not
+  // left focused; the pointer-leave handling is what this checks.)
   await faq.click();
-  await expect(faq).toBeFocused();
   await page.mouse.move(5, 600);
+  // Back at the top the scroll-spy target is none. (The click scrolled to FAQ, which is now a
+  // section, so the underline is lit there for that reason, not because of the clicked link.)
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  await expect.poll(() => page.locator(".toplink.on").count()).toBe(0);
   // Past the 80 ms leave delay and the 0.2 s fade, so a mid-fade value cannot pass.
   await page.waitForTimeout(400);
   expect(await page.locator(".nav-ind").evaluate((e) => getComputedStyle(e).opacity)).toBe("0");
@@ -788,4 +794,245 @@ test("story_is_stacked_on_a_short_window", async ({ page }) => {
   expect(await page.locator("#story").evaluate((e) => e.getBoundingClientRect().height)).toBeLessThan(2800);
   await expect(page.locator(".pane:not([hidden])")).toHaveCount(4);
   await expect(page.locator(".sbar").first()).toBeHidden();
+});
+
+// ---- Download, FAQ, closing call to action, head metadata and the 404 page ----
+
+const RELEASES = "https://github.com/VighneshHM/net-lantern/releases/latest";
+
+test("download_links_go_to_the_latest_release", async ({ page }) => {
+  await page.goto("./");
+  const links = page.locator(`a[href="${RELEASES}"]`);
+  expect(await links.count()).toBeGreaterThanOrEqual(1);
+  const btn = page.locator("#download").getByRole("link", { name: "Download for Windows" });
+  await expect(btn).toHaveAttribute("href", RELEASES);
+  await expect(btn).toHaveAttribute("rel", /noopener/);
+  // Every external release link opts out of the opener, and no version number is hard-coded.
+  for (const rel of await links.evaluateAll((els) => els.map((e) => e.getAttribute("rel") || ""))) {
+    expect(rel).toContain("noopener");
+  }
+  const text = (await page.locator("body").innerText()).toLowerCase();
+  expect(text).not.toMatch(/\bv\d+\.\d+|\bversion \d/);
+  // The closing section points at #download and #demo.
+  const cta = page.locator('section[aria-label="Get started"]');
+  await expect(cta.getByRole("heading", { name: "Hit Scan. See everything." })).toBeVisible();
+  await expect(cta.getByRole("link", { name: "Download for Windows" })).toHaveAttribute("href", "#download");
+  await expect(cta.getByRole("link", { name: "Watch a scan" })).toHaveAttribute("href", "#demo");
+});
+
+test("download_cards_show_now_and_later", async ({ page }) => {
+  await page.goto("./");
+  const dl = page.locator("#download");
+  await expect(dl.getByRole("heading", { name: "Get Net Lantern" })).toBeVisible();
+  await expect(dl.getByText("Available now", { exact: true })).toBeVisible();
+  await expect(dl.getByText("Later", { exact: true })).toHaveCount(2);
+  for (const h of ["Windows 11", "macOS and Linux", "Raspberry Pi, always on"]) {
+    await expect(dl.getByRole("heading", { name: h })).toBeVisible();
+  }
+});
+
+test("smartscreen_text_is_verbatim", async ({ page }) => {
+  await page.goto("./");
+  const card = page.locator("#download");
+  const text = (await card.innerText()).replace(/\s+/g, " ");
+  expect(text).toContain(
+    `Net Lantern isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC" the first time you run the installer. Check the file against SHA256SUMS.txt (on the release page), then click More info and Run anyway.`,
+  );
+  expect(text).toContain(
+    "Check the download with Get-FileHash .\\NetLantern-<version>-setup.exe -Algorithm SHA256 and compare it with SHA256SUMS.txt on the release page. The letter case doesn't matter.",
+  );
+  await expect(card.locator("strong", { hasText: "More info" })).toBeVisible();
+  await expect(card.locator("strong", { hasText: "Run anyway" })).toBeVisible();
+});
+
+test("faq_first_item_open_and_toggles_with_the_keyboard", async ({ page }) => {
+  await page.goto("./");
+  const items = page.locator("#faq details");
+  await expect(items).toHaveCount(7);
+  await expect(items.first()).toHaveAttribute("open", "");
+  expect(await page.locator("#faq details[open]").count()).toBe(1);
+  await expect(items.first().locator("summary")).toHaveText("Do I need my router password?");
+  const second = items.nth(1).locator("summary");
+  await second.focus();
+  await page.keyboard.press("Enter");
+  await expect(items.nth(1)).toHaveAttribute("open", "");
+  await page.keyboard.press("Space");
+  await expect(items.nth(1)).not.toHaveAttribute("open", "");
+  await expect(page.locator("#faq").getByRole("heading", { name: "Questions, answered" })).toBeVisible();
+});
+
+test("faq_and_closing_read_without_javascript", async ({ browser }) => {
+  const ctx = await browser.newContext({ javaScriptEnabled: false });
+  const page = await ctx.newPage();
+  await page.goto("./");
+  await expect(page.getByText("No. That information lives on each device")).toBeHidden();
+  await page.locator("#faq summary", { hasText: "Can it show other devices" }).click();
+  await expect(page.getByText("No. That information lives on each device")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Hit Scan. See everything." })).toBeVisible();
+  await ctx.close();
+});
+
+test("no_banned_claims", async ({ page }) => {
+  await page.goto("./");
+  // Open every FAQ answer so the whole page text is visible text.
+  await page.evaluate(() => document.querySelectorAll("#faq details").forEach((d) => ((d as HTMLDetailsElement).open = true)));
+  const text = (await page.locator("body").innerText()).toLowerCase();
+  for (const phrase of [
+    "open source",
+    "requires admin",
+    "needs admin rights to",
+    "raw packets",
+    "packet driver",
+    "traceroute",
+    "open the dashboard",
+    "snmp",
+    "phone app",
+    "scan --quick",
+  ]) {
+    expect(text, phrase).not.toContain(phrase);
+  }
+  expect(text).toContain("no admin rights needed");
+  // No exclamation marks in the written copy (the hero headline scrambles random characters while it settles).
+  const copy = await page.locator("h2, h3, p, li, summary, a, button").allInnerTexts();
+  expect(copy.filter((t) => t.includes("!"))).toEqual([]);
+});
+
+test("head_has_title_description_and_og_image", async ({ page, request }) => {
+  await page.goto("./");
+  await expect(page).toHaveTitle("Net Lantern: see every device on your Wi-Fi and find what's broken");
+  const meta = (sel: string) => page.locator(sel).getAttribute("content");
+  expect((await meta('meta[name="description"]'))!.length).toBeGreaterThan(60);
+  expect(await meta('meta[property="og:title"]')).toBeTruthy();
+  expect(await meta('meta[property="og:description"]')).toBeTruthy();
+  expect(await meta('meta[property="og:type"]')).toBe("website");
+  expect(await meta('meta[name="theme-color"]')).toBe("#070B10");
+  const og = (await meta('meta[property="og:image"]'))!;
+  // Crawlers need an absolute URL, so the tag names the live Pages path; the file is checked here.
+  expect(og).toBe("https://vighneshhm.github.io/net-lantern/img/og.png");
+  const res = await request.get("img/og.png");
+  expect(res.status()).toBe(200);
+  expect(res.headers()["content-type"]).toContain("image/png");
+  const body = await res.body();
+  expect(body.length).toBeLessThan(150 * 1024);
+  expect(body.readUInt32BE(16)).toBe(1200);
+  expect(body.readUInt32BE(20)).toBe(630);
+  expect((await request.get("robots.txt")).status()).toBe(200);
+});
+
+test("not_found_page_links_home", async ({ page }) => {
+  await page.goto("404.html");
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+  const home = page.getByRole("link", { name: /back to the home page/i });
+  await expect(home).toHaveAttribute("href", "/net-lantern/");
+  await expect(page.locator("header")).toHaveCount(1);
+  await expect(page.locator("footer")).toHaveCount(1);
+  expect(await noHorizontalScroll(page)).toBe(true);
+  // It is served at any depth on Pages, so its CSS must load from the absolute Pages path too.
+  const sheets = await page
+    .locator('link[rel="stylesheet"]')
+    .evaluateAll((els) => els.map((e) => e.getAttribute("href")));
+  for (const s of sheets) expect(s!.startsWith("/net-lantern/")).toBe(true);
+  await home.click();
+  await expect(page).toHaveURL(ORIGIN + "net-lantern/");
+});
+
+test("weight_budget", async ({ page }) => {
+  // The local server sends bodies uncompressed, but GitHub Pages gzips text, so text is measured
+  // as its gzip size (what Pages sends) and images and fonts as they are. JS is also checked raw.
+  const sizes: Promise<{ type: string; bytes: number; raw: number }>[] = [];
+  page.on("response", (r) => {
+    const type = r.request().resourceType();
+    sizes.push(
+      r.body().then(
+        (b) => ({ type, raw: b.length, bytes: ["image", "font", "media"].includes(type) ? b.length : gzipSync(b, { level: 9 }).length }),
+        () => ({ type: "none", bytes: 0, raw: 0 }),
+      ),
+    );
+  });
+  await page.goto("./");
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForLoadState("networkidle");
+  const all = await Promise.all(sizes);
+  const sum = (f: (t: string) => boolean) => all.filter((x) => f(x.type)).reduce((n, x) => n + x.bytes, 0);
+  const js = all.filter((x) => x.type === "script").reduce((n, x) => n + x.raw, 0);
+  const fonts = sum((t) => t === "font");
+  const other = sum((t) => t !== "font");
+  const og = (await (await page.request.get("img/og.png")).body()).length;
+  expect(js).toBeLessThan(60 * 1024);
+  expect(fonts).toBeLessThan(250 * 1024);
+  // og.png is only fetched by crawlers, but it counts toward the budget.
+  expect(other + og).toBeLessThan(150 * 1024);
+});
+
+test("nav_underline_never_disappears_between_links", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("./");
+  await page.evaluate(() => document.fonts.ready);
+  const top = (id: string) =>
+    page.evaluate((i) => document.getElementById(i)!.getBoundingClientRect().top + window.scrollY, id);
+  const from = (await top("features")) - 80;
+  const to = (await top("faq")) + 200;
+  const ind = page.locator(".nav-ind");
+  const seen: string[] = [];
+  for (let y = from; y <= to; y += 200) {
+    await page.evaluate((t) => window.scrollTo({ top: t, behavior: "instant" }), y);
+    await expect.poll(() => page.locator(".toplink.on").count()).toBe(1);
+    await expect(ind).toHaveCSS("opacity", "1");
+    const on = (await page.locator(".toplink.on").textContent())!;
+    if (seen[seen.length - 1] !== on) seen.push(on);
+  }
+  expect(seen).toEqual(["Features", "Live demo", "Diagnosis", "Download", "FAQ"]);
+});
+
+test("a_clicked_link_hands_the_underline_back_to_the_scroll_spy", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("./");
+  await page.evaluate(() => document.fonts.ready);
+  await page.getByRole("link", { name: "Features", exact: true }).click();
+  await page.mouse.move(5, 600);
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    const el = document.getElementById("download")!;
+    window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 60, behavior: "instant" });
+  });
+  await expect.poll(() => page.locator(".toplink.on").textContent()).toBe("Download");
+  await expect(page.locator(".nav-ind")).toHaveCSS("opacity", "1");
+  // The underline slides to sit under the Download link, not under the clicked Features link.
+  await expect
+    .poll(async () => {
+      const ind = (await page.locator(".nav-ind").boundingBox())!;
+      const link = (await page.locator(".toplink.on").boundingBox())!;
+      return Math.abs(ind.x + ind.width / 2 - (link.x + link.width / 2));
+    })
+    .toBeLessThan(4);
+});
+
+test("closing_ripples_stop_under_reduced_motion", async ({ browser }) => {
+  const ctx = await browser.newContext({ reducedMotion: "reduce" });
+  const page = await ctx.newPage();
+  await page.goto("./");
+  const names = await page
+    .locator(".ripple span")
+    .evaluateAll((els) => els.map((e) => getComputedStyle(e).animationName));
+  expect(names.length).toBe(3);
+  expect(names.every((n) => n === "none")).toBe(true);
+  await ctx.close();
+  const ctx2 = await browser.newContext();
+  const p2 = await ctx2.newPage();
+  await p2.goto("./");
+  const running = await p2.locator(".ripple span").first().evaluate((e) => getComputedStyle(e).animationName);
+  expect(running).not.toBe("none");
+  await ctx2.close();
+});
+
+test("download_faq_and_closing_fit_a_phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("./");
+  expect(await noHorizontalScroll(page)).toBe(true);
+  const small = await page.evaluate(() =>
+    [...document.querySelectorAll("#download a, #faq summary, section[aria-label='Get started'] a")]
+      .map((e) => ({ t: (e.textContent || "").trim().slice(0, 30), h: e.getBoundingClientRect().height }))
+      .filter((x) => x.h < 44),
+  );
+  expect(small).toEqual([]);
 });

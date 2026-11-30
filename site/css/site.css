@@ -1699,3 +1699,214 @@ html.rv-armed .step:not(.in) .track-fill {
     transition: none !important;
   }
 }
+
+/* Download */
+.dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.dl > :first-child {
+  grid-column: span 2;
+}
+.dl-main {
+  border-color: #2f4458;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 22px 40px;
+}
+.dl-col {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+}
+.dl-note {
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.dl-note p {
+  margin: 0;
+}
+.dl-note strong {
+  color: var(--text);
+}
+.dl-note code {
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid #1c2733;
+  border-radius: 6px;
+  padding: 1px 6px;
+  word-break: break-all;
+}
+.dl .feat > .pill,
+.dl-col > .pill {
+  align-self: flex-start;
+}
+
+/* FAQ */
+.faq-sec {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 32px 64px;
+}
+.faq-head {
+  flex: 1 1 280px;
+}
+.faq-head p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.faq {
+  flex: 2 1 520px;
+  min-width: 0;
+  border-top: 1px solid #1c2733;
+}
+.faq details {
+  border-bottom: 1px solid #1c2733;
+}
+.faq summary {
+  min-height: 54px;
+  padding: 8px 0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  cursor: pointer;
+  list-style: none;
+  font: 600 18px var(--font-sans);
+  color: var(--text);
+}
+.faq summary::-webkit-details-marker {
+  display: none;
+}
+.faq summary:hover {
+  color: var(--accent);
+}
+.faq .chev {
+  margin-left: auto;
+  flex: none;
+  transition: transform 0.3s;
+  color: var(--accent);
+}
+.faq details[open] .chev {
+  transform: rotate(45deg);
+}
+.faq details p {
+  margin: 0 0 20px;
+  color: var(--muted);
+  line-height: 1.65;
+  max-width: 760px;
+}
+/* Only an open answer animates: a closed answer's animation never reports finished. */
+.faq details[open] p {
+  animation: rise 0.35s ease-out both;
+}
+
+/* Closing call to action */
+.cta-sec {
+  padding-top: 40px;
+  padding-bottom: 64px;
+}
+.cta {
+  overflow: hidden;
+  padding: 56px 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 18px;
+}
+.cta > :not(.ripple) {
+  position: relative;
+}
+.cta h2 {
+  margin: 0;
+  font-size: 52px;
+  line-height: 1.05;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+.cta p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 18px;
+  max-width: 560px;
+  line-height: 1.6;
+}
+.cta-btns {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.ripple {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.ripple span {
+  position: absolute;
+  left: -180px;
+  top: -180px;
+  width: 360px;
+  height: 360px;
+  border-radius: 50%;
+  border: 1px solid rgba(70, 194, 232, 0.35);
+  animation: ripple 4.5s ease-out infinite;
+}
+@keyframes ripple {
+  0% {
+    transform: scale(0.25);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+@media (max-width: 759.98px) {
+  .dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dl > :first-child {
+    grid-column: auto;
+  }
+  .faq summary {
+    font-size: 16px;
+  }
+  .cta {
+    padding: 40px 20px;
+  }
+  .cta h2 {
+    font-size: 36px;
+  }
+  .cta p {
+    font-size: 16px;
+  }
+}
+
+/* 404 page */
+.nf {
+  align-items: flex-start;
+  min-height: 52vh;
+  justify-content: center;
+}
+.nf h1 {
+  margin: 0;
+  font-size: 46px;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+}
+.nf p {
+  margin: 0;
+  color: var(--muted);
+}
