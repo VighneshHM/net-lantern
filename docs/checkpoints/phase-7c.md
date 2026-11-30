@@ -10,7 +10,7 @@ node site/scripts/serve.mjs --port 47860 --base /net-lantern/
 
 Then open `http://127.0.0.1:47860/net-lantern/`. The `/net-lantern/` part matters: it is the sub-path GitHub Pages uses, so a broken path shows up here too. Stop the server with Ctrl+C. Items 2 to 4 and 7 can be done on this local copy. Items 5, 6 and 8 need the real Pages URL, so they come after item 1.
 
-1. **Enable Pages and deploy.** After merging to `main`: on GitHub open the repository's Settings, Pages, and set Source to **GitHub Actions**. Then open Actions, choose the Pages workflow, and click Run workflow on `main`. When it goes green, the deploy job shows the page URL. Open `https://vighneshhm.github.io/net-lantern/` and check the whole page loads with its fonts and images. Also open `https://vighneshhm.github.io/net-lantern/nothing-here` and check the 404 page shows with its styles. This step is yours: nothing in the repository switches Pages on.
+1. **Enable Pages and deploy.** Enable Pages (Settings, Pages, Source: GitHub Actions) BEFORE merging this branch to `main`. Otherwise the first push to `main` runs `pages.yml` and it fails once until Pages is enabled, and the README "Website" link gives a 404 until then. After merging, open Actions, choose the Pages workflow and check it ran green (Run workflow on `main` if you need to re-run it); the deploy job shows the page URL. Open `https://vighneshhm.github.io/net-lantern/` and check the whole page loads with its fonts and images. Also open `https://vighneshhm.github.io/net-lantern/nothing-here` and check the 404 page shows with its styles. Switching Pages on is your step: nothing in the repository does it.
 
 Result:
 
@@ -49,3 +49,12 @@ Result:
 10. **The scan story on a short laptop window.** Make your browser window about 1366 by 650 pixels (or use a short laptop screen) and scroll through the "scan story" section. The pinned panel fits in the window and nothing is cut off at the top or bottom while it steps through. Then make the window shorter than 600 pixels high and reload: the story shows stacked, one step after another, instead of pinned.
 
 Result:
+
+## Known and accepted, judge by eye
+
+These are small and were left on purpose. Tell me if any of them bothers you.
+- At 390 px wide the "sign-in page blocking the internet" chip covers the "Game console" label while that problem is lit.
+- Between about 760 and 1000 px the graph is drawn under the text column.
+- The scan story's pinned panel changes height by 17 px on step 02.
+- The social preview image `site/img/og.png` has slight colour banding from shrinking it, and its crop cuts the bottom edge of the terminal and one chip.
+- The reviewers did not check the header, the 390 px layout or the screenshots by eye, so look at those yourself.
