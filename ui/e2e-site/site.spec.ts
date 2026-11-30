@@ -1050,3 +1050,47 @@ test("download_faq_and_closing_fit_a_phone", async ({ page }) => {
   );
   expect(small).toEqual([]);
 });
+
+for (const vp of [
+  { width: 390, height: 844 },
+  { width: 768, height: 1024 },
+  { width: 1280, height: 720 },
+]) {
+  test(`header_stays_one_row_${vp.width}`, async ({ page }) => {
+    await page.setViewportSize(vp);
+    await page.goto("./");
+    await page.evaluate(() => document.fonts.ready);
+    const hdr = page.locator("header.hdr");
+    const h = (await hdr.boundingBox())!.height;
+    expect(h).toBeLessThanOrEqual(72);
+    // In-page jumps leave the target's heading fully below the sticky header.
+    const below = async (heading: string) => {
+      await expect.poll(async () => {
+        const bar = (await hdr.boundingBox())!;
+        const t = (await page.locator(heading).first().boundingBox())!;
+        return t.y >= bar.y + bar.height;
+      }).toBe(true);
+    };
+    if (vp.width < 760) await page.getByRole("button", { name: "Menu" }).click();
+    await page.getByRole("link", { name: "Download", exact: true }).first().click();
+    await below("#download h2");
+    expect((await hdr.boundingBox())!.height).toBeLessThanOrEqual(vp.width < 760 ? 400 : 72);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    await page.getByRole("link", { name: "Watch a scan" }).first().click();
+    await below("#demo h2");
+  });
+}
+
+test("terminal_rows_fit_at_360", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("./");
+  await heroReady(page);
+  // Wait for the longest line (the scan at 100%), then no row may be wider than the box.
+  await expect
+    .poll(() => page.locator(".term-row").allInnerTexts().then((r) => r.some((t) => t.includes("100%"))), { timeout: 20000 })
+    .toBe(true);
+  const over = await page.locator(".term-row").evaluateAll((rows) =>
+    rows.map((r) => ({ t: r.textContent, s: r.scrollWidth, c: r.clientWidth })).filter((r) => r.s > r.c),
+  );
+  expect(over).toEqual([]);
+});
