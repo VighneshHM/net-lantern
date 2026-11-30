@@ -1004,7 +1004,9 @@ test("a_clicked_link_hands_the_underline_back_to_the_scroll_spy", async ({ page 
   await page.evaluate(() => document.fonts.ready);
   await page.getByRole("link", { name: "Features", exact: true }).click();
   await page.mouse.move(5, 600);
-  await expect.poll(() => page.locator(".toplink.on").count()).toBe(0);
+  // The click jumps to #features, so once the page has scrolled there the scroll-spy lights Features.
+  // (Asserting "no link is lit" here only passed when the check ran before the jump finished.)
+  await expect.poll(() => page.locator(".toplink.on").textContent()).toBe("Features");
   await page.evaluate(() => {
     const el = document.getElementById("download")!;
     window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 60, behavior: "instant" });
