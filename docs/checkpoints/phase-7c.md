@@ -45,3 +45,7 @@ Result:
 9. **The learning check.** Explain in your own words, in a few sentences each: what GitHub Pages serves (which files, from where, and what the Pages workflow copies and leaves out); why every path on the site is relative (and why `404.html` is the one exception); and what `prefers-reduced-motion` is for and how the site honours it.
 
 Result:
+
+10. **The scan story on a short laptop window.** Make your browser window about 1366 by 650 pixels (or use a short laptop screen) and scroll through the "scan story" section. The pinned panel fits in the window and nothing is cut off at the top or bottom while it steps through. Then make the window shorter than 600 pixels high and reload: the story shows stacked, one step after another, instead of pinned.
+
+Result:

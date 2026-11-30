@@ -54,3 +54,27 @@ test("the_pages_copy_leaves_out_tests_and_scripts_and_nothing_else_leaks", () =>
   assert.deepEqual(shipped.filter((f) => !/\.(html|css|js|svg|png|woff2|txt)$/.test(f)), []);
   assert.ok(shipped.includes("index.html"));
 });
+
+// js-yaml is a dependency of the UI's tooling; it is imported from there by a relative path.
+const yaml = (await import(new URL("../../ui/node_modules/js-yaml/dist/js-yaml.mjs", import.meta.url))).default;
+
+test("the_pages_workflow_has_the_agreed_triggers_permissions_and_checkout", () => {
+  const wf = yaml.load(fs.readFileSync(path.join(repo, ".github/workflows/pages.yml"), "utf8"));
+  assert.deepEqual(wf.on.push.branches, ["main"]);
+  assert.deepEqual(wf.on.push.paths, ["site/**", ".github/workflows/pages.yml"]);
+  assert.ok("workflow_dispatch" in wf.on);
+  assert.deepEqual(wf.permissions, { contents: "read", pages: "write", "id-token": "write" });
+  assert.equal(wf.concurrency.group, "pages");
+  const checkout = wf.jobs.build.steps.find((s) => String(s.uses).startsWith("actions/checkout@"));
+  assert.equal(checkout.with["persist-credentials"], false);
+  assert.equal(wf.jobs.deploy.environment.name, "github-pages");
+});
+
+test("the_page_copy_has_no_exclamation_marks", () => {
+  const html = fs.readFileSync(path.join(site, "index.html"), "utf8");
+  const text = html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style)[\s\S]*?<\/\1>/g, "")
+    .replace(/<[^>]*>/g, " ");
+  assert.ok(!text.includes("!"), "an exclamation mark is in the page text");
+});

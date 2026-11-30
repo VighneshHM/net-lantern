@@ -1,4 +1,3 @@
-import { gzipSync } from "node:zlib";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { collectRequests, heroReady, noHorizontalScroll, pokeDemoAndChips, scrollThrough } from "./helpers";
 
@@ -161,24 +160,52 @@ test("keyboard_focus_keeps_the_underline_after_the_mouse_leaves", async ({ page 
   await expect(page.locator(".nav-ind")).toHaveCSS("opacity", "1");
 });
 
+const IND_OPACITY = (page: Page) => page.locator(".nav-ind").evaluate((e) => getComputedStyle(e).opacity);
+
 test("a_clicked_link_does_not_keep_the_underline", async ({ page }) => {
-  // Covers the hover state after a click: once the pointer leaves a clicked (mouse-focused) link,
-  // the underline goes back to the scroll-spy target. At the top of the page that target is none.
+  // A mouse click focuses a link but not :focus-visible. Once the pointer leaves, the underline goes
+  // back to the scroll-spy target (none at the top). The click handler below stops the anchor from
+  // scrolling, because following a real anchor moves focus to its target and the link would no
+  // longer be focused, which is the case this guards.
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("./");
   await page.evaluate(() => document.fonts.ready);
   const faq = page.getByRole("link", { name: "FAQ", exact: true });
-  // (The click follows the #faq anchor, which moves focus to the target, so the link is not
-  // left focused; the pointer-leave handling is what this checks.)
+  await faq.evaluate((el) => el.addEventListener("click", (e) => e.preventDefault()));
   await faq.click();
+  expect(await faq.evaluate((el) => [el.matches(":focus"), el.matches(":focus-visible")])).toEqual([true, false]);
+  await expect.poll(() => IND_OPACITY(page)).toBe("1"); // lit while hovered
   await page.mouse.move(5, 600);
-  // Back at the top the scroll-spy target is none. (The click scrolled to FAQ, which is now a
-  // section, so the underline is lit there for that reason, not because of the clicked link.)
-  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-  await expect.poll(() => page.locator(".toplink.on").count()).toBe(0);
-  // Past the 80 ms leave delay and the 0.2 s fade, so a mid-fade value cannot pass.
+  await expect.poll(() => IND_OPACITY(page)).toBe("0");
+  expect(await faq.evaluate((el) => el.matches(":focus"))).toBe(true); // still focused, not underlined
+});
+
+test("a_keyboard_focused_link_keeps_the_underline_until_it_blurs", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("./");
+  await page.evaluate(() => document.fonts.ready);
+  const faq = page.getByRole("link", { name: "FAQ", exact: true });
+  // Horizontal distance between the underline's centre and the FAQ link's centre.
+  const underFaq = async () => {
+    const i = (await page.locator(".nav-ind").boundingBox())!;
+    const l = (await faq.boundingBox())!;
+    return Math.abs(i.x + i.width / 2 - (l.x + l.width / 2));
+  };
+  for (let i = 0; i < 12 && !(await faq.evaluate((el) => el === document.activeElement)); i++) {
+    await page.keyboard.press("Tab");
+  }
+  expect(await faq.evaluate((el) => [el.matches(":focus"), el.matches(":focus-visible")])).toEqual([true, true]);
+  await expect.poll(() => IND_OPACITY(page)).toBe("1");
+  await expect.poll(() => underFaq()).toBeLessThan(4);
+  // The pointer passing over and leaving must not take the underline from a keyboard-focused link.
+  await faq.hover();
+  await page.mouse.move(5, 600);
+  // A "stays lit" check needs a real wait: it must outlast the 80 ms leave delay and the 0.2 s fade.
   await page.waitForTimeout(400);
-  expect(await page.locator(".nav-ind").evaluate((e) => getComputedStyle(e).opacity)).toBe("0");
+  await expect.poll(() => IND_OPACITY(page)).toBe("1");
+  await expect.poll(() => underFaq()).toBeLessThan(4);
+  await faq.evaluate((el) => (el as HTMLElement).blur());
+  await expect.poll(() => IND_OPACITY(page)).toBe("0");
 });
 
 // ---- The lantern beam hero ----
@@ -937,15 +964,15 @@ test("not_found_page_links_home", async ({ page }) => {
 });
 
 test("weight_budget", async ({ page }) => {
-  // The local server sends bodies uncompressed, but GitHub Pages gzips text, so text is measured
-  // as its gzip size (what Pages sends) and images and fonts as they are. JS is also checked raw.
-  const sizes: Promise<{ type: string; bytes: number; raw: number }>[] = [];
+  // Raw (uncompressed) body sizes of everything the page loads. og.png is not loaded by the page and
+  // is checked on its own (under 150 KB) in head_has_title_description_and_og_image.
+  const sizes: Promise<{ type: string; url: string; raw: number }>[] = [];
   page.on("response", (r) => {
     const type = r.request().resourceType();
     sizes.push(
       r.body().then(
-        (b) => ({ type, raw: b.length, bytes: ["image", "font", "media"].includes(type) ? b.length : gzipSync(b, { level: 9 }).length }),
-        () => ({ type: "none", bytes: 0, raw: 0 }),
+        (b) => ({ type, url: r.url(), raw: b.length }),
+        () => ({ type: "none", url: r.url(), raw: 0 }),
       ),
     );
   });
@@ -953,15 +980,15 @@ test("weight_budget", async ({ page }) => {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForLoadState("networkidle");
   const all = await Promise.all(sizes);
-  const sum = (f: (t: string) => boolean) => all.filter((x) => f(x.type)).reduce((n, x) => n + x.bytes, 0);
-  const js = all.filter((x) => x.type === "script").reduce((n, x) => n + x.raw, 0);
-  const fonts = sum((t) => t === "font");
-  const other = sum((t) => t !== "font");
-  const og = (await (await page.request.get("img/og.png")).body()).length;
-  expect(js).toBeLessThan(60 * 1024);
-  expect(fonts).toBeLessThan(250 * 1024);
-  // og.png is only fetched by crawlers, but it counts toward the budget.
-  expect(other + og).toBeLessThan(150 * 1024);
+  const sum = (f: (x: { type: string; url: string }) => boolean) =>
+    all.filter(f).reduce((n, x) => n + x.raw, 0);
+  const js = sum((x) => x.type === "script");
+  const fonts = sum((x) => x.type === "font");
+  const nonFont = sum((x) => x.type !== "font" && !x.url.endsWith("/img/og.png"));
+  const detail = JSON.stringify({ js, fonts, nonFont, files: all.map((x) => `${x.url.split("/net-lantern/")[1] || "/"} ${x.raw}`) });
+  expect(js, detail).toBeLessThan(60 * 1024);
+  expect(fonts, detail).toBeLessThan(250 * 1024);
+  expect(nonFont, detail).toBeLessThan(150 * 1000);
 });
 
 test("nav_underline_never_disappears_between_links", async ({ page }) => {
@@ -990,7 +1017,7 @@ test("a_clicked_link_hands_the_underline_back_to_the_scroll_spy", async ({ page 
   await page.evaluate(() => document.fonts.ready);
   await page.getByRole("link", { name: "Features", exact: true }).click();
   await page.mouse.move(5, 600);
-  await page.waitForTimeout(400);
+  await expect.poll(() => page.locator(".toplink.on").count()).toBe(0);
   await page.evaluate(() => {
     const el = document.getElementById("download")!;
     window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 60, behavior: "instant" });
