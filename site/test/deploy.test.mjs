@@ -19,7 +19,7 @@ function walk(dir, rel = "") {
 
 // The text of every run: step, so a check can look inside shell commands only.
 function runBlocks(wf) {
-  const lines = wf.split("\n");
+  const lines = wf.split(/\r?\n/);
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     const m = lines[i].match(/^(\s*)(?:- )?run:\s*(.*)$/);
@@ -77,4 +77,12 @@ test("the_page_copy_has_no_exclamation_marks", () => {
     .replace(/<(script|style)[\s\S]*?<\/\1>/g, "")
     .replace(/<[^>]*>/g, " ");
   assert.ok(!text.includes("!"), "an exclamation mark is in the page text");
+});
+
+test("the_run_block_reader_gives_the_same_answer_for_crlf_and_lf", () => {
+  const lf = fs.readFileSync(path.join(repo, ".github/workflows/pages.yml"), "utf8").replace(/\r\n/g, "\n");
+  const crlf = lf.replace(/\n/g, "\r\n");
+  assert.ok(runBlocks(lf).includes("rsync"));
+  assert.equal(runBlocks(crlf), runBlocks(lf));
+  assert.match(runBlocks(crlf), /--exclude='?\/?test\/?'?/);
 });
