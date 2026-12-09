@@ -6,21 +6,22 @@ mod scenario;
 use std::collections::{BTreeMap, HashMap};
 use std::net::Ipv4Addr;
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
 
 use crate::{
     lan_url_allowed, ArpEntry, FirewallProfileStatus, FirewallStatus, HopReply, HttpResponse,
-    Interface, InterfaceKind, MacAddr, MdnsHost, MdnsService, NearbyNetwork, NeighborState, NetIo,
-    NetbiosInfo, NetworkCategory, PingReply, Platform, PlatformError, SsdpReply, TcpProbe,
-    WifiConnection, LOCATION_PERMISSION,
+    Interface, InterfaceKind, LinkEvent, MacAddr, MdnsHost, MdnsService, NearbyNetwork,
+    NeighborState, NetIo, NetbiosInfo, NetworkCategory, PingReply, Platform, PlatformError,
+    SsdpReply, TcpProbe, WifiConnection, LOCATION_PERMISSION,
 };
 use scenario::{
     Scenario, ScenarioDevice, ScenarioFirewall, ScenarioHop, ScenarioHost, ScenarioHttp,
-    ScenarioWifi, TimelineEntry, WifiPermission,
+    ScenarioLinkEvent, ScenarioWifi, TimelineEntry, WifiPermission,
 };
+use tokio::sync::broadcast;
 use tokio::time::Instant;
 
 pub use scenario::ScenarioError;
@@ -30,6 +31,9 @@ const DNS_WAIT: Duration = Duration::from_secs(1);
 
 /// How long a Wi-Fi radio scan takes.
 const WIFI_SCAN_WAIT: Duration = Duration::from_secs(1);
+
+/// How many link events a slow subscriber may fall behind by.
+const LINK_EVENT_CAPACITY: usize = 64;
 
 /// An in-memory network implementing both [`Platform`] and [`NetIo`].
 ///
@@ -60,6 +64,11 @@ pub struct SimNetwork {
     /// once a test has moved it ([`SimNetwork::set_interface_ip`]).
     moved_ip: Mutex<Option<Ipv4Addr>>,
     firewall: ScenarioFirewall,
+    /// Scheduled link events, sent by a task started on the first
+    /// [`Platform::link_events`] call.
+    link_events: Vec<ScenarioLinkEvent>,
+    link_tx: broadcast::Sender<LinkEvent>,
+    link_task: OnceLock<()>,
 }
 
 /// A LAN device as it looks at one moment, after the timeline is applied.
@@ -76,7 +85,7 @@ impl SimNetwork {
         for (n, entry) in scenario.timeline.iter().enumerate() {
             if !entry.has_one_target() {
                 return Err(ScenarioError::Invalid(format!(
-                    "timeline entry {n} must set exactly one of ip, hop or host"
+                    "timeline entry {n} must set exactly one of ip, hop, host or wifi"
                 )));
             }
             if entry.hop.is_some_and(|h| h >= scenario.route.len()) {
@@ -108,6 +117,9 @@ impl SimNetwork {
             category: Mutex::new(scenario.category),
             moved_ip: Mutex::new(None),
             firewall: scenario.firewall,
+            link_events: scenario.link_events,
+            link_tx: broadcast::channel(LINK_EVENT_CAPACITY).0,
+            link_task: OnceLock::new(),
         })
     }
 
@@ -338,6 +350,34 @@ impl Platform for SimNetwork {
         }
     }
 
+    /// Sends each scenario link event once, when scenario time passes its
+    /// `at_s`, stamped with scenario milliseconds. Events already due when the
+    /// first receiver is made are sent at once.
+    fn link_events(&self) -> broadcast::Receiver<LinkEvent> {
+        let rx = self.link_tx.subscribe();
+        self.link_task.get_or_init(|| {
+            let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+                tracing::warn!("no tokio runtime, so simulated link events are off");
+                return;
+            };
+            let mut events = self.link_events.clone();
+            events.sort_by_key(|e| e.at_s);
+            let tx = self.link_tx.clone();
+            let started = self.started;
+            let scale = u64::from(self.time_scale.max(1));
+            runtime.spawn(async move {
+                for e in events {
+                    let ms = e.at_s.saturating_mul(1000);
+                    tokio::time::sleep_until(started + Duration::from_millis(ms / scale)).await;
+                    let at = i64::try_from(ms).unwrap_or(i64::MAX);
+                    // No receivers left is fine: nobody is listening.
+                    let _ = tx.send(e.event.at(at));
+                }
+            });
+        });
+        rx
+    }
+
     async fn arp_resolve(
         &self,
         ip: Ipv4Addr,
@@ -392,7 +432,25 @@ impl Platform for SimNetwork {
         if iface.kind != InterfaceKind::Wifi {
             return Ok(None);
         }
-        Ok(self.wifi_data()?.current.clone())
+        let base = &self.wifi_data()?.current;
+        let t = self.elapsed_s();
+        let mut current = base.clone();
+        for wifi in self
+            .timeline
+            .iter()
+            .filter(|x| x.active_at(t))
+            .filter_map(|x| x.wifi)
+        {
+            current = if wifi.connected {
+                base.clone().map(|c| WifiConnection {
+                    rssi_dbm: wifi.rssi_dbm,
+                    ..c
+                })
+            } else {
+                None
+            };
+        }
+        Ok(current)
     }
 
     async fn wifi_scan(&self) -> Result<Vec<NearbyNetwork>, PlatformError> {
@@ -718,6 +776,102 @@ mod tests {
         assert_eq!(ttl(&net, "1.1.1.1", 5).await, HopReply::Silent);
         tokio::time::sleep(secs(10)).await;
         assert!(net.ping(ip("1.1.1.1"), secs(1)).await.unwrap().is_some());
+    }
+
+    /// The test scenario with Wi-Fi data and extra top-level JSON fields.
+    fn wifi_scenario(extra: &str) -> SimNetwork {
+        let json = format!(
+            r#"{{
+                "name": "t",
+                "interface": {{"ip": "192.168.1.23", "prefix": 24, "gateway": "192.168.1.1",
+                    "dns": ["192.168.1.1"], "kind": "wifi", "mac": "F4:8E:38:9A:20:7C"}},
+                "devices": [], "dns": {{}}, "http": {{}},
+                "wifi": {{"current": {{"ssid": "Home", "bssid": "AA:BB:CC:00:00:01",
+                    "rssi_dbm": -55, "channel": 36, "band": "5ghz", "width_mhz": 80,
+                    "phy": "Wi-Fi 6 (802.11ax)", "rx_rate_mbps": 866, "tx_rate_mbps": 866,
+                    "security": "WPA2-Personal"}}}},
+                {extra}
+            }}"#
+        );
+        SimNetwork::from_json(&json).unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn scenario_link_events_arrive_in_order() {
+        use crate::{DisconnectReason, LinkEvent};
+        let net = wifi_scenario(
+            r#""link_events": [
+                {"at_s": 9, "event": {"type": "wifi_connected", "bssid": "AA:BB:CC:00:00:02"}},
+                {"at_s": 5, "event": {"type": "wifi_disconnected",
+                    "reason": "access_point_went_away", "raw_reason": 163851}}
+            ]"#,
+        );
+        let mut events = net.link_events();
+        let started = Instant::now();
+        let first = tokio::time::timeout(secs(30), events.recv())
+            .await
+            .expect("no first event")
+            .unwrap();
+        assert_eq!(started.elapsed(), secs(5));
+        assert_eq!(
+            first,
+            LinkEvent::WifiDisconnected {
+                at: 5000,
+                reason: DisconnectReason::AccessPointWentAway,
+                raw_reason: Some(163851),
+            }
+        );
+        let second = tokio::time::timeout(secs(30), events.recv())
+            .await
+            .expect("no second event")
+            .unwrap();
+        assert_eq!(started.elapsed(), secs(9));
+        assert_eq!(
+            second,
+            LinkEvent::WifiConnected {
+                at: 9000,
+                bssid: Some("AA:BB:CC:00:00:02".into()),
+            }
+        );
+        // Each event is sent once; a second subscriber sees nothing old.
+        let mut late = net.link_events();
+        tokio::time::sleep(secs(60)).await;
+        assert!(matches!(
+            late.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wifi_timeline_changes_wifi_current() {
+        let net = wifi_scenario(
+            r#""timeline": [
+                {"wifi": {"connected": true, "rssi_dbm": -80}, "from_s": 10, "until_s": 20},
+                {"wifi": {"connected": false, "rssi_dbm": -90}, "from_s": 20, "until_s": 30}
+            ]"#,
+        );
+        let rssi = |w: Option<WifiConnection>| w.map(|w| w.rssi_dbm);
+        assert_eq!(rssi(net.wifi_current().await.unwrap()), Some(-55));
+        tokio::time::sleep(secs(15)).await;
+        assert_eq!(rssi(net.wifi_current().await.unwrap()), Some(-80));
+        tokio::time::sleep(secs(10)).await;
+        assert_eq!(net.wifi_current().await.unwrap(), None);
+        tokio::time::sleep(secs(10)).await;
+        assert_eq!(rssi(net.wifi_current().await.unwrap()), Some(-55));
+    }
+
+    #[test]
+    fn a_wifi_timeline_entry_names_no_other_target() {
+        let ok = r#"{"name": "t", "interface": null, "devices": [], "dns": {}, "http": {},
+            "timeline": [{"wifi": {"connected": false, "rssi_dbm": -90}, "from_s": 0}]}"#;
+        assert!(SimNetwork::from_json(ok).is_ok());
+        let both = r#"{"name": "t", "interface": null, "devices": [], "dns": {}, "http": {},
+            "timeline": [{"ip": "192.168.1.1", "wifi": {"connected": false, "rssi_dbm": -90},
+                "from_s": 0, "set": {}}]}"#;
+        assert!(matches!(
+            SimNetwork::from_json(both),
+            Err(ScenarioError::Invalid(_))
+        ));
     }
 
     #[test]

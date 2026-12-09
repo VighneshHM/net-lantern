@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{MacAddr, NearbyNetwork, WifiConnection};
+use crate::{LinkEvent, MacAddr, NearbyNetwork, WifiConnection};
 
 /// The kind of network adapter an [`Interface`] runs over.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -184,6 +184,18 @@ pub trait Platform: Send + Sync {
         _timeout: Duration,
     ) -> Result<HopReply, PlatformError> {
         Ok(HopReply::Silent)
+    }
+
+    /// A stream of Wi-Fi and interface changes as they happen. Each call
+    /// returns a new receiver; events sent before it was made are not seen.
+    /// The default stream never yields anything (and never closes);
+    /// implementations that can watch the link override it.
+    fn link_events(&self) -> tokio::sync::broadcast::Receiver<LinkEvent> {
+        static SILENT: std::sync::OnceLock<tokio::sync::broadcast::Sender<LinkEvent>> =
+            std::sync::OnceLock::new();
+        SILENT
+            .get_or_init(|| tokio::sync::broadcast::channel(1).0)
+            .subscribe()
     }
 
     /// Actively resolve `ip` to a MAC address. `Ok(None)` means nobody answered.

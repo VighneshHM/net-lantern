@@ -4,6 +4,7 @@
 mod adapters;
 mod arp;
 mod com;
+mod events;
 mod firewall;
 mod icmp;
 mod neighbors;
