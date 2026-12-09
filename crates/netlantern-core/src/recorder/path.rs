@@ -4,6 +4,7 @@
 use std::net::Ipv4Addr;
 
 use netlantern_platform::{HopReply, Platform};
+use serde::{Deserialize, Serialize};
 
 use super::config::RecorderConfig;
 
@@ -29,7 +30,7 @@ pub fn hop_kind(ip: Ipv4Addr) -> HopKind {
 }
 
 /// The route beyond the gateway as last traced.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoutePath {
     /// Private routers behind the gateway (a second NAT, a mesh node).
     pub upstream: Vec<Ipv4Addr>,

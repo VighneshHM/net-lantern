@@ -44,8 +44,8 @@ pub use monitor::{
 // `recorder::Layer` and `recorder::Verdict`.
 pub use recorder::{
     assess, Assessment, Confidence, Culprit, Episode, EpisodeId, EpisodeKind, EpisodeTracker,
-    Evidence, LayerState, LinkKind, LinkSnapshot, Missing, Probe, RecorderConfig,
-    RecorderRetention, Second, SubCause, TrackerOutput,
+    Evidence, LayerState, LinkKind, LinkSnapshot, Missing, Probe, Recorder, RecorderConfig,
+    RecorderRetention, RecorderState, RecorderStatus, Second, SubCause, TrackerOutput,
 };
 pub use scan::{ReplacedRouter, ScanConfig, ScanManager, StartOutcome};
 pub use store::{

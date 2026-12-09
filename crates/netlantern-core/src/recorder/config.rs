@@ -52,6 +52,11 @@ pub struct RecorderConfig {
     pub internet_targets: Vec<Ipv4Addr>,
     pub tcp_fallback_port: u16,
     pub retention: RecorderRetention,
+    /// How long the interface may be gone (not connected) while the
+    /// recorder keeps recording it as a dropped link, before it idles.
+    pub disconnected_hold: Duration,
+    /// How long `stop` lets the tick in progress finish.
+    pub stop_grace: Duration,
 }
 
 impl Default for RecorderConfig {
@@ -81,6 +86,8 @@ impl Default for RecorderConfig {
             internet_targets: vec![Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(8, 8, 8, 8)],
             tcp_fallback_port: 443,
             retention: RecorderRetention::default(),
+            disconnected_hold: Duration::from_secs(120),
+            stop_grace: Duration::from_secs(2),
         }
     }
 }
@@ -105,6 +112,7 @@ impl RecorderConfig {
             loss_window: s(self.loss_window),
             retrace_every: s(self.retrace_every),
             retrace_after_silent: s(self.retrace_after_silent),
+            disconnected_hold: s(self.disconnected_hold),
             ..self.clone()
         }
     }

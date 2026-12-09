@@ -28,3 +28,4 @@ pub use model::{DeviceChecks, MonitorState, MonitorStatus, MonitorTick};
 pub use notify::{NoopNotifier, Notifier};
 pub use rules::{should_notify, AlertEngine, Decision};
 pub use runner::Monitor;
+pub(crate) use sampler::Faults;

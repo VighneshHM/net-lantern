@@ -5,6 +5,8 @@ mod config;
 mod evidence;
 mod model;
 mod path;
+mod probe;
+mod runner;
 mod tracker;
 mod verdict;
 
@@ -16,6 +18,7 @@ pub use model::{
     LinkSnapshot, Missing, Probe, Second, SubCause, Verdict,
 };
 pub use path::{hop_kind, needs_retrace, trace, HopKind, RoutePath};
+pub use runner::{Recorder, RecorderState, RecorderStatus};
 pub use tracker::{EpisodeTracker, TrackerOutput};
 pub use verdict::{judge, EpisodeInput};
 

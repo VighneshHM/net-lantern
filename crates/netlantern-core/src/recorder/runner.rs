@@ -1,0 +1,830 @@
+//! The recorder task: every second it probes each layer of the path, keeps
+//! the seconds in a ring buffer, assesses them, tracks episodes, and judges
+//! and stores each episode as it closes (spec 5.1). Every 10 s it stores
+//! per-layer aggregates; once an hour it prunes old recorder data.
+//!
+//! Choices made here:
+//! - The interface is read every 5 s, and at once when an adapter event
+//!   arrives or the router missed its last probe (so a network switch is
+//!   seen before a missed router can open an episode). A change of gateway,
+//!   address or kind drops any open episode unstored and starts again.
+//! - Windows reports interface up/down and address changes for every adapter
+//!   (VPNs and virtual switches too) without saying which. Such an event is
+//!   kept only when the active interface is gone or changed when it is read
+//!   right after; while the active interface stands unchanged it was another
+//!   adapter's, and it is dropped.
+//! - When the interface goes away (not connected) while recording, the
+//!   recorder keeps recording it as a dropped link for `disconnected_hold`,
+//!   so a router reboot that takes the Wi-Fi down is still an episode. Past
+//!   that it idles: it records nothing and drops the open episode, as when
+//!   the laptop leaves a network.
+//! - The route is traced in a background task, so a slow trace never delays
+//!   the 1 s probes; a hop that does not answer a plain ping is left out.
+
+use std::collections::VecDeque;
+use std::net::Ipv4Addr;
+use std::panic::AssertUnwindSafe;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use futures::future::join_all;
+use futures::FutureExt;
+use netlantern_platform::{Interface, InterfaceKind, LinkEvent, NetIo, Platform};
+use serde::{Deserialize, Serialize};
+use tokio::sync::{broadcast, watch};
+use tokio::task::JoinHandle;
+use tokio::time::MissedTickBehavior;
+
+use super::assess::assess;
+use super::config::RecorderConfig;
+use super::model::{Episode, Layer, LayerState, LinkKind, LinkSnapshot, Probe, Second};
+use super::path::{needs_retrace, trace, RoutePath};
+use super::probe;
+use super::tracker::{EpisodeTracker, TrackerOutput};
+use super::verdict::{judge, EpisodeInput};
+use crate::diagnose::DiagnoseConfig;
+use crate::events::{EventBus, EventKind};
+use crate::monitor::{Clock, Faults, Monitor};
+use crate::store::{Aggregate, Store};
+
+/// How often the active interface is read when nothing prompts it.
+const INTERFACE_EVERY: Duration = Duration::from_secs(5);
+/// The length of one aggregate bucket.
+const AGGREGATE_EVERY: Duration = Duration::from_secs(10);
+/// How often old recorder data is pruned.
+const PRUNE_EVERY: Duration = Duration::from_secs(3600);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecorderState {
+    Recording,
+    NotConnected,
+    Stopped,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RecorderStatus {
+    pub state: RecorderState,
+    /// Unix ms when `state` began; `None` before the first tick.
+    pub since: Option<i64>,
+    pub open_episode_started_at: Option<i64>,
+    /// The route as last traced, with only the hops that answer ping.
+    pub path: Option<RoutePath>,
+    /// The latest second recorded.
+    pub last: Option<Second>,
+}
+
+/// Runs the flight recorder in the background. See the module docs.
+pub struct Recorder {
+    inner: Arc<Inner>,
+    running: Mutex<Option<Running>>,
+}
+
+struct Running {
+    stop: watch::Sender<bool>,
+    task: JoinHandle<()>,
+}
+
+struct Inner {
+    platform: Arc<dyn Platform>,
+    netio: Arc<dyn NetIo>,
+    store: Store,
+    bus: Arc<EventBus>,
+    monitor: Arc<Monitor>,
+    clock: Arc<dyn Clock>,
+    cfg: RecorderConfig,
+    /// The captive-portal URL and its expected answer, as the diagnosis uses.
+    diag: DiagnoseConfig,
+    faults: Faults,
+    /// `last` is left `None` here and read from the ring.
+    status: Mutex<RecorderStatus>,
+    ring: Mutex<VecDeque<Second>>,
+    ring_len: usize,
+    /// How many of the latest seconds `assess` is given.
+    look_back: usize,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn ms(d: Duration) -> i64 {
+    i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// Whether `every` has passed since `last` (always, the first time).
+fn due(last: Option<i64>, now: i64, every: Duration) -> bool {
+    last.is_none_or(|l| now.saturating_sub(l) >= ms(every))
+}
+
+fn ticks(d: Duration, tick: Duration) -> usize {
+    let t = tick.as_millis().max(1);
+    usize::try_from(d.as_millis() / t)
+        .unwrap_or(usize::MAX)
+        .max(1)
+}
+
+fn is_adapter_event(e: &LinkEvent) -> bool {
+    matches!(
+        e,
+        LinkEvent::InterfaceDown { .. }
+            | LinkEvent::InterfaceUp { .. }
+            | LinkEvent::AddressChanged { .. }
+    )
+}
+
+fn is_wifi_event(e: &LinkEvent) -> bool {
+    matches!(
+        e,
+        LinkEvent::WifiDisconnected { .. }
+            | LinkEvent::WifiConnected { .. }
+            | LinkEvent::WifiRoamed { .. }
+    )
+}
+
+/// The event stamped with `at`, the recorder's clock, in place of the
+/// platform's own time.
+fn restamp(mut e: LinkEvent, now: i64) -> LinkEvent {
+    match &mut e {
+        LinkEvent::WifiDisconnected { at, .. }
+        | LinkEvent::WifiConnected { at, .. }
+        | LinkEvent::WifiRoamed { at, .. }
+        | LinkEvent::InterfaceDown { at }
+        | LinkEvent::InterfaceUp { at }
+        | LinkEvent::AddressChanged { at } => *at = now,
+    }
+    e
+}
+
+/// Whether two readings of the active interface are the same network
+/// attachment: same gateway, address and kind.
+fn same_attachment(a: &Interface, b: &Interface) -> bool {
+    a.gateway == b.gateway && a.ip == b.ip && a.kind == b.kind
+}
+
+/// What the recorder knows between ticks. Owned by the loop task.
+struct LoopState {
+    events: broadcast::Receiver<LinkEvent>,
+    iface: Option<Interface>,
+    last_iface_check: Option<i64>,
+    /// When the active interface went away while recording.
+    disconnected_since: Option<i64>,
+    /// When the last tick finished.
+    last_tick_end: Option<i64>,
+    tracker: EpisodeTracker,
+    gateway_answered_ping: bool,
+    router_missed: bool,
+    internet_turn: usize,
+    /// The last internet ping went unanswered: try TCP alongside the next.
+    internet_ping_missed: bool,
+    internet_failed: bool,
+    dns_next: bool,
+    last_dns: Option<i64>,
+    last_wifi: Option<i64>,
+    wifi_connected: bool,
+    rssi_dbm: Option<i32>,
+    bssid: Option<String>,
+    path: Option<RoutePath>,
+    tracing: Option<JoinHandle<RoutePath>>,
+    isp_silent_since: Option<i64>,
+    portal_due: bool,
+    /// The portal was checked in the episode now open.
+    portal_checked: bool,
+    bucket_start: Option<i64>,
+    last_prune: Option<i64>,
+}
+
+impl LoopState {
+    fn new(events: broadcast::Receiver<LinkEvent>, cfg: &RecorderConfig) -> Self {
+        Self {
+            events,
+            iface: None,
+            last_iface_check: None,
+            disconnected_since: None,
+            last_tick_end: None,
+            tracker: EpisodeTracker::new(cfg),
+            gateway_answered_ping: false,
+            router_missed: false,
+            internet_turn: 0,
+            internet_ping_missed: false,
+            internet_failed: false,
+            dns_next: false,
+            last_dns: None,
+            last_wifi: None,
+            wifi_connected: true,
+            rssi_dbm: None,
+            bssid: None,
+            path: None,
+            tracing: None,
+            isp_silent_since: None,
+            portal_due: false,
+            portal_checked: false,
+            bucket_start: None,
+            last_prune: None,
+        }
+    }
+
+    /// Every link event that arrived, stamped `now`.
+    fn drain(&mut self, now: i64) -> Vec<LinkEvent> {
+        let mut out = Vec::new();
+        loop {
+            match self.events.try_recv() {
+                Ok(e) => out.push(restamp(e, now)),
+                Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+                Err(_) => return out,
+            }
+        }
+    }
+
+    fn stop_trace(&mut self) {
+        if let Some(t) = self.tracing.take() {
+            t.abort();
+        }
+    }
+}
+
+impl Recorder {
+    pub fn new(
+        platform: Arc<dyn Platform>,
+        netio: Arc<dyn NetIo>,
+        store: Store,
+        bus: Arc<EventBus>,
+        monitor: Arc<Monitor>,
+        clock: Arc<dyn Clock>,
+        cfg: RecorderConfig,
+    ) -> Arc<Self> {
+        let ring_len = ticks(cfg.ring, cfg.tick);
+        let look_back = ticks(cfg.loss_window, cfg.tick)
+            .max(ticks(cfg.dns_every, cfg.tick) * 2)
+            .max(cfg.misses_to_fail as usize)
+            + 1;
+        Arc::new(Self {
+            inner: Arc::new(Inner {
+                platform,
+                netio,
+                store,
+                bus,
+                monitor,
+                clock,
+                cfg,
+                diag: DiagnoseConfig::default(),
+                faults: Faults::default(),
+                status: Mutex::new(RecorderStatus {
+                    state: RecorderState::Stopped,
+                    since: None,
+                    open_episode_started_at: None,
+                    path: None,
+                    last: None,
+                }),
+                ring: Mutex::new(VecDeque::with_capacity(ring_len)),
+                ring_len,
+                look_back,
+            }),
+            running: Mutex::new(None),
+        })
+    }
+
+    /// Spawns the loop. A second call is a no-op.
+    pub fn start(self: &Arc<Self>) {
+        let mut running = lock(&self.running);
+        if running.is_some() {
+            return;
+        }
+        let (stop, stopped) = watch::channel(false);
+        let task = tokio::spawn(Arc::clone(&self.inner).run(stopped));
+        *running = Some(Running { stop, task });
+    }
+
+    /// Stops the loop: the tick in progress gets `stop_grace` to finish, then
+    /// it is dropped. An episode still open is not stored.
+    pub async fn stop(&self) {
+        let running = lock(&self.running).take();
+        if let Some(r) = running {
+            let _ = r.stop.send(true);
+            let _ = r.task.await;
+        }
+        let now = self.inner.clock.now_ms();
+        let mut status = lock(&self.inner.status);
+        if status.state != RecorderState::Stopped {
+            status.state = RecorderState::Stopped;
+            status.since = Some(now);
+        }
+        status.open_episode_started_at = None;
+    }
+
+    pub fn status(&self) -> RecorderStatus {
+        let mut status = lock(&self.inner.status).clone();
+        status.last = lock(&self.inner.ring).back().cloned();
+        status
+    }
+
+    /// The ring buffer of recent seconds, oldest first.
+    pub fn recent(&self) -> Vec<Second> {
+        lock(&self.inner.ring).iter().cloned().collect()
+    }
+}
+
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        if let Some(r) = lock(&self.running).take() {
+            r.task.abort();
+        }
+    }
+}
+
+impl Inner {
+    async fn run(self: Arc<Self>, mut stopped: watch::Receiver<bool>) {
+        let mut st = LoopState::new(self.platform.link_events(), &self.cfg);
+        let mut interval = tokio::time::interval(self.cfg.tick);
+        interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                _ = stopped.changed() => break,
+                _ = interval.tick() => {}
+            }
+            let outcome = {
+                let tick = AssertUnwindSafe(self.tick(&mut st)).catch_unwind();
+                tokio::pin!(tick);
+                tokio::select! {
+                    r = &mut tick => Some(r),
+                    _ = stopped.changed() => {
+                        // Quitting: give the tick a moment, then drop it.
+                        if let Ok(Err(_)) = tokio::time::timeout(self.cfg.stop_grace, &mut tick).await {
+                            tracing::error!("a recorder tick panicked while stopping");
+                        }
+                        None
+                    }
+                }
+            };
+            match outcome {
+                None => break,
+                Some(Err(_)) => {
+                    tracing::error!("a recorder tick panicked; the next tick runs as usual");
+                }
+                Some(Ok(())) => {}
+            }
+            // The sleep check measures from here, so a slow tick never looks
+            // like a sleep.
+            st.last_tick_end = Some(self.clock.now_ms());
+        }
+        st.stop_trace();
+    }
+
+    fn set_state(&self, state: RecorderState, now: i64) {
+        let mut status = lock(&self.status);
+        if status.state != state || status.since.is_none() {
+            status.state = state;
+            status.since = Some(now);
+        }
+    }
+
+    fn clear_ring(&self) {
+        lock(&self.ring).clear();
+    }
+
+    /// Forgets the recording: any open episode is dropped unstored, and the
+    /// ring, the route and what was learned about the gateway start afresh.
+    fn reset(&self, st: &mut LoopState) {
+        st.tracker = EpisodeTracker::new(&self.cfg);
+        st.stop_trace();
+        st.iface = None;
+        st.disconnected_since = None;
+        st.gateway_answered_ping = false;
+        st.router_missed = false;
+        st.internet_ping_missed = false;
+        st.internet_failed = false;
+        st.dns_next = false;
+        st.last_dns = None;
+        st.last_wifi = None;
+        st.wifi_connected = true;
+        st.rssi_dbm = None;
+        st.bssid = None;
+        st.path = None;
+        st.isp_silent_since = None;
+        st.portal_due = false;
+        st.portal_checked = false;
+        st.bucket_start = None;
+        self.clear_ring();
+        let mut status = lock(&self.status);
+        status.open_episode_started_at = None;
+        status.path = None;
+    }
+
+    /// Starts recording on `iface`: a fresh start, a route trace and a
+    /// captive-portal check.
+    fn attach(&self, st: &mut LoopState, iface: Interface, now: i64) {
+        if st.iface.is_some() {
+            tracing::info!("the network changed; the recorder starts again on the new one");
+        }
+        self.reset(st);
+        st.iface = Some(iface);
+        st.portal_due = true;
+        self.start_trace(st, now);
+    }
+
+    fn start_trace(&self, st: &mut LoopState, now: i64) {
+        let (Some(iface), Some(&target)) = (&st.iface, self.cfg.internet_targets.first()) else {
+            return;
+        };
+        let gateway = iface.gateway;
+        let platform = Arc::clone(&self.platform);
+        let cfg = self.cfg.clone();
+        st.stop_trace();
+        st.tracing = Some(tokio::spawn(async move {
+            let path = trace(&*platform, gateway, target, &cfg, now).await;
+            probe::echo_checked(&*platform, path, &cfg).await
+        }));
+        // The silent-ISP rule fires on every call while this is old enough,
+        // so it starts again with each trace.
+        st.isp_silent_since = None;
+    }
+
+    /// Takes a finished trace, and starts a new one when the route is due.
+    fn poll_trace(&self, st: &mut LoopState, now: i64) {
+        if st.tracing.as_ref().is_some_and(|t| t.is_finished()) {
+            let done = st.tracing.take().and_then(FutureExt::now_or_never);
+            let path = match done {
+                Some(Ok(path)) => path,
+                Some(Err(e)) => {
+                    self.faults.note("recorder route trace", &e);
+                    RoutePath {
+                        upstream: vec![],
+                        isp: None,
+                        traced_at: now,
+                    }
+                }
+                None => return,
+            };
+            lock(&self.status).path = Some(path.clone());
+            st.path = Some(path);
+        }
+        if st.tracing.is_some() {
+            return;
+        }
+        let retrace = match &st.path {
+            None => true,
+            Some(p) => needs_retrace(p, now, st.isp_silent_since, false, &self.cfg),
+        };
+        if retrace {
+            self.start_trace(st, now);
+        }
+    }
+
+    /// Reads the active interface when due. Drops adapter events that were
+    /// not about it (see the module docs).
+    async fn check_interface(&self, st: &mut LoopState, events: &mut Vec<LinkEvent>, now: i64) {
+        let prompted =
+            events.iter().any(is_adapter_event) || st.router_missed || st.iface.is_none();
+        if !prompted && !due(st.last_iface_check, now, INTERFACE_EVERY) {
+            return;
+        }
+        st.last_iface_check = Some(now);
+        let read = tokio::time::timeout(self.cfg.probe_timeout, self.platform.active_interface())
+            .await
+            .ok();
+        match read {
+            Some(Ok(iface)) => match &st.iface {
+                Some(old) if same_attachment(old, &iface) => {
+                    st.disconnected_since = None;
+                    events.retain(|e| !is_adapter_event(e));
+                    st.iface = Some(iface);
+                }
+                _ => self.attach(st, iface, now),
+            },
+            other => {
+                if let Some(Err(e)) = other {
+                    if e != netlantern_platform::PlatformError::NotConnected {
+                        self.faults.note("recorder interface", &e);
+                    }
+                }
+                if st.iface.is_some() {
+                    st.disconnected_since.get_or_insert(now);
+                }
+            }
+        }
+    }
+
+    async fn tick(&self, st: &mut LoopState) {
+        let now = self.clock.now_ms();
+
+        // 1. A wall-clock gap (sleep): cut any open episode there.
+        if st
+            .last_tick_end
+            .is_some_and(|l| now.saturating_sub(l) > ms(self.cfg.sleep_gap))
+        {
+            let out = st.tracker.gap(now);
+            self.handle(st, out).await;
+            self.clear_ring();
+            st.isp_silent_since = None;
+            st.last_iface_check = None;
+            st.bucket_start = None;
+        }
+
+        // 2. Link events, 3. the interface.
+        let mut events = st.drain(now);
+        self.check_interface(st, &mut events, now).await;
+        let Some((gateway, dns_server, iface_kind)) = st
+            .iface
+            .as_ref()
+            .map(|i| (i.gateway, i.dns_servers.first().copied(), i.kind))
+        else {
+            return self.set_state(RecorderState::NotConnected, now);
+        };
+        if st
+            .disconnected_since
+            .is_some_and(|d| now.saturating_sub(d) > ms(self.cfg.disconnected_hold))
+        {
+            tracing::info!("not connected for a while; the recorder waits for a network");
+            self.reset(st);
+            return self.set_state(RecorderState::NotConnected, now);
+        }
+        self.set_state(RecorderState::Recording, now);
+        let kind = match iface_kind {
+            InterfaceKind::Wifi => LinkKind::Wifi,
+            InterfaceKind::Ethernet | InterfaceKind::Other => LinkKind::Ethernet,
+        };
+        self.poll_trace(st, now);
+
+        // 4. Probes, all at once.
+        let cfg = &self.cfg;
+        let wifi_due = kind == LinkKind::Wifi
+            && (due(st.last_wifi, now, cfg.rssi_every) || events.iter().any(is_wifi_event));
+        let dns_due = st.dns_next || due(st.last_dns, now, cfg.dns_every);
+        let target = (!cfg.internet_targets.is_empty())
+            .then(|| cfg.internet_targets[st.internet_turn % cfg.internet_targets.len()]);
+        st.internet_turn = st.internet_turn.wrapping_add(1);
+        let portal_due = std::mem::take(&mut st.portal_due);
+        let (upstream_ips, isp_ip): (&[Ipv4Addr], Option<Ipv4Addr>) = match &st.path {
+            Some(p) => (&p.upstream, p.isp),
+            None => (&[], None),
+        };
+        let (platform, netio, faults) = (&*self.platform, &*self.netio, &self.faults);
+        let (
+            (router, router_pinged),
+            upstream,
+            isp,
+            (internet, internet_pinged),
+            dns,
+            wifi,
+            portal,
+        ) = tokio::join!(
+            probe::router(platform, faults, gateway, !st.gateway_answered_ping, cfg),
+            join_all(
+                upstream_ips
+                    .iter()
+                    .map(|&hop| probe::ping(platform, faults, hop, cfg))
+            ),
+            async {
+                match isp_ip {
+                    Some(hop) => probe::ping(platform, faults, hop, cfg).await,
+                    None => Probe::NotProbed,
+                }
+            },
+            async {
+                match target {
+                    Some(t) => {
+                        probe::internet(platform, faults, t, st.internet_ping_missed, cfg).await
+                    }
+                    None => (Probe::NotProbed, false),
+                }
+            },
+            async {
+                if dns_due {
+                    probe::dns(netio, faults, dns_server, cfg).await
+                } else {
+                    Probe::NotProbed
+                }
+            },
+            async {
+                if wifi_due {
+                    probe::wifi(platform, faults, cfg).await
+                } else {
+                    None
+                }
+            },
+            async {
+                if portal_due {
+                    Some(probe::portal(netio, &self.diag, cfg).await)
+                } else {
+                    None
+                }
+            },
+        );
+
+        // 5. What the probes taught.
+        if dns_due {
+            st.last_dns = Some(now);
+            st.dns_next = false;
+        }
+        if wifi_due {
+            st.last_wifi = Some(now);
+        }
+        if let Some(reading) = wifi {
+            st.wifi_connected = reading.is_some();
+            st.rssi_dbm = reading.as_ref().map(|c| c.rssi_dbm);
+            st.bssid = reading.map(|c| c.bssid.to_string());
+        }
+        st.gateway_answered_ping |= router_pinged;
+        st.router_missed = router == Probe::NoAnswer;
+        st.internet_ping_missed = !internet_pinged;
+        let internet_answered = matches!(internet, Probe::Answered { .. });
+        if internet_answered && st.internet_failed {
+            // Check DNS right after the internet comes back.
+            st.dns_next = true;
+        }
+        st.internet_failed = internet == Probe::NoAnswer;
+        match isp {
+            Probe::NoAnswer => {
+                st.isp_silent_since.get_or_insert(now);
+            }
+            _ => st.isp_silent_since = None,
+        }
+        let link = match kind {
+            LinkKind::Wifi => LinkSnapshot {
+                kind,
+                connected: st.disconnected_since.is_none() && st.wifi_connected,
+                rssi_dbm: st.rssi_dbm,
+                bssid: st.bssid.clone(),
+            },
+            LinkKind::Ethernet => LinkSnapshot {
+                kind,
+                connected: st.disconnected_since.is_none(),
+                rssi_dbm: None,
+                bssid: None,
+            },
+        };
+        let second = Second {
+            at: now,
+            link,
+            events,
+            router,
+            upstream,
+            isp,
+            internet,
+            dns,
+            portal,
+        };
+
+        // 6. Ring, assessment, episodes.
+        let assessment = {
+            let mut ring = lock(&self.ring);
+            if ring.len() >= self.ring_len {
+                ring.pop_front();
+            }
+            ring.push_back(second.clone());
+            let window = ring.make_contiguous();
+            let from = window.len().saturating_sub(self.look_back);
+            assess(&window[from..], cfg)
+        };
+        let state = |layer| assessment.states.get(&layer).copied();
+        if state(Layer::Internet) == Some(LayerState::Failed)
+            && state(Layer::Router) == Some(LayerState::Ok)
+            && !st.portal_checked
+        {
+            // Once per episode: is a sign-in page in the way?
+            st.portal_checked = true;
+            st.portal_due = true;
+        }
+        let out = st.tracker.push(second, &assessment);
+        self.handle(st, out).await;
+
+        // 7. Aggregates, 8. pruning.
+        self.aggregate(st, now).await;
+        if due(st.last_prune, now, PRUNE_EVERY) {
+            st.last_prune = Some(now);
+            let r = self.store.prune_recorder(now, &cfg.retention).await;
+            self.faults.ok("recorder prune", r);
+        }
+    }
+
+    /// Publishes started episodes; judges, stores and publishes ended ones.
+    async fn handle(&self, st: &mut LoopState, out: Vec<TrackerOutput>) {
+        for o in out {
+            match o {
+                TrackerOutput::Started { at } => {
+                    lock(&self.status).open_episode_started_at = Some(at);
+                    self.bus.publish(EventKind::RecorderEpisodeStarted { at });
+                }
+                TrackerOutput::Ended {
+                    started_at,
+                    ended_at,
+                    seconds,
+                    cut_by_gap,
+                } => {
+                    lock(&self.status).open_episode_started_at = None;
+                    st.portal_checked = false;
+                    let input = EpisodeInput {
+                        seconds: &seconds,
+                        cut_by_gap,
+                        isp_hop_known: seconds.iter().any(|s| s.isp != Probe::NotProbed),
+                    };
+                    let (kind, verdict) = judge(&input, &self.cfg);
+                    tracing::info!(
+                        kind = ?kind,
+                        culprit = ?verdict.culprit,
+                        sub_cause = ?verdict.sub_cause,
+                        confidence = ?verdict.confidence,
+                        missing = ?verdict.missing,
+                        seconds = (ended_at - started_at) / 1000,
+                        "recorder episode judged"
+                    );
+                    let mut episode = Episode {
+                        id: None,
+                        network_id: self.monitor.status().network_id,
+                        started_at,
+                        ended_at,
+                        kind,
+                        verdict,
+                    };
+                    // Stored with the settle seconds after it, from the ring.
+                    let mut stored = seconds;
+                    let last = stored.last().map_or(ended_at, |s| s.at);
+                    stored.extend(lock(&self.ring).iter().filter(|s| s.at > last).cloned());
+                    let r = self.store.insert_episode(&episode, &stored).await;
+                    episode.id = self.faults.ok("recorder store episode", r);
+                    self.bus
+                        .publish(EventKind::RecorderEpisodeEnded { episode });
+                }
+            }
+        }
+    }
+
+    /// Every `AGGREGATE_EVERY`, stores per-layer aggregates of the seconds
+    /// recorded since the last bucket.
+    async fn aggregate(&self, st: &mut LoopState, now: i64) {
+        let Some(start) = st.bucket_start else {
+            st.bucket_start = Some(now);
+            return;
+        };
+        if now.saturating_sub(start) < ms(AGGREGATE_EVERY) {
+            return;
+        }
+        st.bucket_start = Some(now);
+        let network_id = self.monitor.status().network_id;
+        let rows: Vec<Aggregate> = {
+            let ring = lock(&self.ring);
+            let bucket = || ring.iter().filter(|s| s.at >= start && s.at < now);
+            let layers: [(Layer, Vec<Probe>); 5] = [
+                (Layer::Router, bucket().map(|s| s.router).collect()),
+                (
+                    Layer::Upstream,
+                    bucket().flat_map(|s| s.upstream.iter().copied()).collect(),
+                ),
+                (Layer::Isp, bucket().map(|s| s.isp).collect()),
+                (Layer::Internet, bucket().map(|s| s.internet).collect()),
+                (Layer::Dns, bucket().map(|s| s.dns).collect()),
+            ];
+            layers
+                .into_iter()
+                .filter_map(|(layer, probes)| summarize(network_id, layer, start, &probes))
+                .collect()
+        };
+        let r = self.store.insert_aggregates(&rows).await;
+        self.faults.ok("recorder aggregates", r);
+    }
+}
+
+/// One layer's bucket; `None` when nothing was probed in it.
+fn summarize(
+    network_id: Option<crate::model::NetworkId>,
+    layer: Layer,
+    bucket_start: i64,
+    probes: &[Probe],
+) -> Option<Aggregate> {
+    let (mut sent, mut lost) = (0u32, 0u32);
+    let (mut min, mut max, mut sum) = (f64::INFINITY, f64::NEG_INFINITY, 0.0);
+    for p in probes {
+        match *p {
+            Probe::Answered { rtt_ms } => {
+                sent += 1;
+                min = min.min(rtt_ms);
+                max = max.max(rtt_ms);
+                sum += rtt_ms;
+            }
+            Probe::NoAnswer => {
+                sent += 1;
+                lost += 1;
+            }
+            Probe::NotProbed => {}
+        }
+    }
+    if sent == 0 {
+        return None;
+    }
+    let answered = sent - lost;
+    let (min_ms, avg_ms, max_ms) = match answered {
+        0 => (None, None, None),
+        n => (Some(min), Some(sum / f64::from(n)), Some(max)),
+    };
+    Some(Aggregate {
+        network_id,
+        layer,
+        bucket_start,
+        min_ms,
+        avg_ms,
+        max_ms,
+        sent,
+        lost,
+    })
+}

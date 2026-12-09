@@ -1,0 +1,679 @@
+//! End-to-end flight recorder tests: the recorder runs on tokio's paused clock
+//! against a simulated network's timeline and stores judged episodes.
+//!
+//! The store runs on its own thread, so while the recorder waits for it the
+//! paused runtime may jump to the next timer. Time is therefore moved in
+//! small steps ([`STEP`]), which bounds each such jump.
+
+use std::collections::HashSet;
+use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use netlantern_core::recorder::{
+    Culprit, Layer, Missing, Probe, Recorder, RecorderConfig, RecorderState, SubCause,
+};
+use netlantern_core::{
+    Clock, Confidence, Db, EndReason, Episode, EpisodeKind, Event, EventBus, EventKind, Monitor,
+    MonitorConfig, NetworkId, NoopNotifier, ScanConfig, ScanManager, ScanMode, Store, SystemClock,
+    TokioClock,
+};
+use netlantern_platform::{
+    ArpEntry, HopReply, Interface, LinkEvent, MacAddr, NearbyNetwork, PingReply, Platform,
+    PlatformError, SimNetwork, TcpProbe, WifiConnection,
+};
+use tokio::sync::broadcast;
+use tokio::time::Instant;
+
+const STEP: Duration = Duration::from_millis(100);
+
+fn ip(s: &str) -> Ipv4Addr {
+    s.parse().unwrap()
+}
+
+fn scenario_json(name: &str) -> String {
+    let path = format!("{}/../../scenarios/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// The simulator as the platform, with a gateway that can move, an old
+/// gateway that can go silent, a ping that can hang, and a record of what
+/// was contacted.
+struct Net {
+    sim: Arc<SimNetwork>,
+    /// Replaces the interface's gateway once set.
+    gateway: Mutex<Option<Ipv4Addr>>,
+    /// An address that answers neither ping nor ARP any more.
+    silent: Mutex<Option<Ipv4Addr>>,
+    /// Every ping never returns.
+    hang_ping: AtomicBool,
+    wifi_scans: AtomicUsize,
+    /// Every address pinged, TCP-probed or resolved through, while recording.
+    contacted: Mutex<HashSet<Ipv4Addr>>,
+    recording: AtomicBool,
+    /// Route traces started (TTL-2 probes sent).
+    traces: AtomicUsize,
+    /// While false the laptop has no network: no interface, nothing answers.
+    connected: AtomicBool,
+}
+
+impl Net {
+    fn new(sim: Arc<SimNetwork>) -> Self {
+        Self {
+            sim,
+            gateway: Mutex::new(None),
+            silent: Mutex::new(None),
+            hang_ping: AtomicBool::new(false),
+            wifi_scans: AtomicUsize::new(0),
+            contacted: Mutex::new(HashSet::new()),
+            recording: AtomicBool::new(false),
+            connected: AtomicBool::new(true),
+            traces: AtomicUsize::new(0),
+        }
+    }
+
+    fn note(&self, ip: Ipv4Addr) {
+        if self.recording.load(Ordering::SeqCst) {
+            self.contacted.lock().unwrap().insert(ip);
+        }
+    }
+
+    fn is_silent(&self, ip: Ipv4Addr) -> bool {
+        *self.silent.lock().unwrap() == Some(ip)
+    }
+
+    fn check(&self) -> Result<(), PlatformError> {
+        if self.connected.load(Ordering::SeqCst) {
+            Ok(())
+        } else {
+            Err(PlatformError::NotConnected)
+        }
+    }
+}
+
+#[async_trait]
+impl Platform for Net {
+    async fn active_interface(&self) -> Result<Interface, PlatformError> {
+        self.check()?;
+        let mut iface = self.sim.active_interface().await?;
+        if let Some(g) = *self.gateway.lock().unwrap() {
+            iface.gateway = g;
+        }
+        Ok(iface)
+    }
+    async fn ping(&self, ip: Ipv4Addr, t: Duration) -> Result<Option<PingReply>, PlatformError> {
+        self.note(ip);
+        self.check()?;
+        if self.hang_ping.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+        if self.is_silent(ip) {
+            tokio::time::sleep(t).await;
+            return Ok(None);
+        }
+        self.sim.ping(ip, t).await
+    }
+    async fn ping_ttl(
+        &self,
+        ip: Ipv4Addr,
+        ttl: u8,
+        t: Duration,
+    ) -> Result<HopReply, PlatformError> {
+        self.note(ip);
+        if ttl == 2 && self.recording.load(Ordering::SeqCst) {
+            self.traces.fetch_add(1, Ordering::SeqCst);
+        }
+        self.sim.ping_ttl(ip, ttl, t).await
+    }
+    fn link_events(&self) -> broadcast::Receiver<LinkEvent> {
+        self.sim.link_events()
+    }
+    async fn arp_resolve(
+        &self,
+        ip: Ipv4Addr,
+        t: Duration,
+    ) -> Result<Option<MacAddr>, PlatformError> {
+        self.check()?;
+        if self.is_silent(ip) {
+            return Ok(None);
+        }
+        self.sim.arp_resolve(ip, t).await
+    }
+    async fn arp_table(&self) -> Result<Vec<ArpEntry>, PlatformError> {
+        self.sim.arp_table().await
+    }
+    async fn tcp_probe(
+        &self,
+        ip: Ipv4Addr,
+        port: u16,
+        t: Duration,
+    ) -> Result<TcpProbe, PlatformError> {
+        self.note(ip);
+        self.check()?;
+        self.sim.tcp_probe(ip, port, t).await
+    }
+    async fn wifi_current(&self) -> Result<Option<WifiConnection>, PlatformError> {
+        if !self.connected.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        self.sim.wifi_current().await
+    }
+    async fn wifi_scan(&self) -> Result<Vec<NearbyNetwork>, PlatformError> {
+        self.wifi_scans.fetch_add(1, Ordering::SeqCst);
+        self.sim.wifi_scan().await
+    }
+    async fn network_category(
+        &self,
+    ) -> Result<netlantern_platform::NetworkCategory, PlatformError> {
+        self.sim.network_category().await
+    }
+    async fn firewall_status(
+        &self,
+        exe: &std::path::Path,
+        port: u16,
+    ) -> Result<netlantern_platform::FirewallStatus, PlatformError> {
+        self.sim.firewall_status(exe, port).await
+    }
+    async fn os_description(&self) -> String {
+        self.sim.os_description().await
+    }
+}
+
+struct Rig {
+    sim: Arc<SimNetwork>,
+    net: Arc<Net>,
+    clock: Arc<TokioClock>,
+    /// The clock's reading when the scenario started.
+    epoch: i64,
+    /// Tokio time when the scenario started.
+    t0: Instant,
+    store: Store,
+    network: NetworkId,
+    monitor: Arc<Monitor>,
+    recorder: Arc<Recorder>,
+    rx: broadcast::Receiver<Event>,
+}
+
+async fn rig(name: &str) -> Rig {
+    rig_json(&scenario_json(name)).await
+}
+
+/// Builds the rig and runs a quick scan so the network is known; the
+/// recorder is built but not started.
+async fn rig_json(json: &str) -> Rig {
+    let sim = Arc::new(SimNetwork::from_json(json).unwrap());
+    let t0 = Instant::now();
+    let epoch = SystemClock.now_ms();
+    let clock = Arc::new(TokioClock::new(epoch));
+    let net = Arc::new(Net::new(Arc::clone(&sim)));
+    let store = Store::new(Db::open_in_memory().unwrap());
+    let bus = Arc::new(EventBus::new(16_384));
+    let mut rx = bus.subscribe();
+    let scans = Arc::new(ScanManager::new(
+        net.clone(),
+        sim.clone(),
+        Arc::clone(&bus),
+        store.clone(),
+        ScanConfig::default(),
+    ));
+    scans.start(ScanMode::Quick).await.unwrap();
+    loop {
+        match rx.recv().await {
+            Ok(e) if matches!(e.kind, EventKind::ScanDone { .. }) => break,
+            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Err(e) => panic!("bus closed: {e}"),
+        }
+    }
+    assert!(t0.elapsed() < Duration::from_secs(20), "the scan ran late");
+    let network = scans.current_network().await.unwrap().unwrap();
+    let monitor = Arc::new(Monitor::new(
+        net.clone(),
+        sim.clone(),
+        store.clone(),
+        Arc::clone(&bus),
+        Arc::clone(&scans),
+        Arc::new(NoopNotifier),
+        clock.clone(),
+        MonitorConfig::default(),
+    ));
+    let recorder = Recorder::new(
+        net.clone(),
+        sim.clone(),
+        store.clone(),
+        Arc::clone(&bus),
+        Arc::clone(&monitor),
+        clock.clone(),
+        RecorderConfig::default(),
+    );
+    Rig {
+        sim,
+        net,
+        clock,
+        epoch,
+        t0,
+        store,
+        network,
+        monitor,
+        recorder,
+        rx,
+    }
+}
+
+impl Rig {
+    fn start(&self) {
+        self.net.recording.store(true, Ordering::SeqCst);
+        self.recorder.start();
+    }
+
+    /// Lets tokio time run until `ms` scenario milliseconds.
+    async fn run_until_ms(&self, ms: u64) {
+        let target = self.t0 + Duration::from_millis(ms);
+        while Instant::now() < target {
+            tokio::time::sleep(STEP.min(target - Instant::now())).await;
+        }
+    }
+
+    async fn run_until(&self, s: u64) {
+        self.run_until_ms(s * 1000).await;
+    }
+
+    async fn episodes(&self) -> Vec<Episode> {
+        self.store.episodes(None, i64::MIN, i64::MAX).await.unwrap()
+    }
+
+    /// The one stored episode.
+    async fn only_episode(&self) -> Episode {
+        let mut all = self.episodes().await;
+        assert_eq!(all.len(), 1, "episodes: {all:#?}");
+        all.remove(0)
+    }
+
+    /// Milliseconds since the scenario started, for a clock reading.
+    fn rel(&self, at: i64) -> i64 {
+        at - self.epoch
+    }
+
+    /// Every event published since the last drain.
+    fn drain(&mut self) -> Vec<EventKind> {
+        let mut out = Vec::new();
+        loop {
+            match self.rx.try_recv() {
+                Ok(e) => out.push(e.kind),
+                Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+                Err(_) => return out,
+            }
+        }
+    }
+
+    async fn stop(&self) {
+        self.recorder.stop().await;
+        self.monitor.stop(EndReason::Quit).await;
+    }
+}
+
+fn started_events(events: &[EventKind]) -> usize {
+    events
+        .iter()
+        .filter(|e| matches!(e, EventKind::RecorderEpisodeStarted { .. }))
+        .count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn router_reboot_is_recorded_as_one_episode() {
+    let r = rig("recorder-router-reboot").await;
+    r.monitor.start();
+    r.start();
+    // Recovered at 60 s; the episode closes only after the settle time.
+    r.run_until(66).await;
+    assert!(r.episodes().await.is_empty(), "stored before it settled");
+    r.run_until(100).await;
+
+    let e = r.only_episode().await;
+    assert_eq!(e.kind, EpisodeKind::Outage);
+    assert_eq!(e.verdict.culprit, Culprit::WifiConnection);
+    assert_eq!(e.verdict.sub_cause, Some(SubCause::AccessPointWentAway));
+    assert_eq!(e.network_id, Some(r.network));
+    let start = r.rel(e.started_at);
+    assert!((30_000..=31_500).contains(&start), "started at {start}");
+    // The end is the real recovery, not the close ~10 s later.
+    let end = r.rel(e.ended_at);
+    assert!((60_000..=61_500).contains(&end), "ended at {end}");
+
+    let (_, seconds) = r.store.episode(e.id.unwrap()).await.unwrap().unwrap();
+    assert!(seconds.first().unwrap().at < e.started_at - 10_000);
+    assert!(
+        seconds.last().unwrap().at > e.ended_at,
+        "the settle seconds after the recovery are kept"
+    );
+    assert!(seconds
+        .iter()
+        .flat_map(|s| s.events.iter())
+        .any(|ev| matches!(ev, LinkEvent::WifiDisconnected { .. })));
+    // Link events are stamped with the recorder's clock, not the platform's.
+    let ev_at = seconds
+        .iter()
+        .find(|s| !s.events.is_empty())
+        .map(|s| s.at)
+        .unwrap();
+    assert!(r.rel(ev_at) >= 29_000);
+    assert_eq!(r.net.wifi_scans.load(Ordering::SeqCst), 0);
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn isp_hop_down_with_cgnat_route_is_isp() {
+    let r = rig("recorder-cgnat-isp-down").await;
+    r.start();
+    r.run_until(25).await;
+    let path = r.recorder.status().path.expect("traced");
+    assert_eq!(path.isp, Some(ip("100.64.12.1")));
+    r.run_until(90).await;
+
+    let e = r.only_episode().await;
+    assert_eq!(e.verdict.culprit, Culprit::Isp);
+    assert_eq!(e.verdict.confidence, Confidence::High);
+    let start = r.rel(e.started_at);
+    assert!((30_000..=31_500).contains(&start), "started at {start}");
+    r.stop().await;
+}
+
+/// The CGNAT scenario with every hop past the router silent.
+fn silent_route() -> String {
+    let mut v: serde_json::Value =
+        serde_json::from_str(&scenario_json("recorder-cgnat-isp-down")).unwrap();
+    for hop in v["route"].as_array_mut().unwrap() {
+        hop["ping_ms"] = serde_json::Value::Null;
+    }
+    v.to_string()
+}
+
+#[tokio::test(start_paused = true)]
+async fn silent_route_internet_down_is_internet_beyond() {
+    let r = rig_json(&silent_route()).await;
+    r.start();
+    r.run_until(25).await;
+    let path = r.recorder.status().path.expect("traced");
+    assert_eq!(path.isp, None);
+    r.run_until(90).await;
+
+    let e = r.only_episode().await;
+    assert_eq!(e.verdict.culprit, Culprit::InternetBeyond);
+    assert_eq!(e.verdict.confidence, Confidence::Medium);
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_isp_hop_that_never_answers_echo_is_not_probed() {
+    // The hop answers the trace (TTL expired) but never a plain ping.
+    let mut v: serde_json::Value =
+        serde_json::from_str(&scenario_json("recorder-cgnat-isp-down")).unwrap();
+    v["internet"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|h| h["ip"] != "100.64.12.1");
+    let r = rig_json(&v.to_string()).await;
+    r.start();
+    r.run_until(25).await;
+    let path = r.recorder.status().path.expect("traced");
+    assert_eq!(path.isp, None);
+    assert!(r
+        .recorder
+        .recent()
+        .iter()
+        .all(|s| s.isp == Probe::NotProbed));
+    r.run_until(90).await;
+
+    // Never "ISP" on a hop that was not seen answering.
+    let e = r.only_episode().await;
+    assert_eq!(e.verdict.culprit, Culprit::InternetBeyond);
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn sleep_mid_episode_cuts_it_and_marks_it_not_sure() {
+    let r = rig("recorder-sleep").await;
+    r.start();
+    // The router is down from 30 s to 44 s; the laptop sleeps for 10 minutes
+    // at 45.5 s, before the episode has settled.
+    r.run_until_ms(45_500).await;
+    assert!(r.recorder.status().open_episode_started_at.is_some());
+    let jump_at = r.clock.now_ms();
+    r.clock.jump(600_000);
+    r.run_until(120).await;
+
+    let e = r.only_episode().await;
+    assert_eq!(e.verdict.culprit, Culprit::NotSure);
+    assert!(e.verdict.missing.contains(&Missing::Asleep));
+    assert!(
+        (jump_at - 2_000..=jump_at).contains(&e.ended_at),
+        "ended {} ms before the jump",
+        jump_at - e.ended_at
+    );
+    assert!(
+        e.ended_at - e.started_at < 60_000,
+        "no outage spans the sleep"
+    );
+    assert!(r.recorder.status().open_episode_started_at.is_none());
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn switching_networks_restarts_without_a_false_outage() {
+    let mut r = rig("home").await;
+    r.start();
+    r.run_until(30).await;
+    let before = r.recorder.status().path.expect("traced").traced_at;
+
+    // A new network: a new address and router, and the old router is gone.
+    r.sim.set_interface_ip(ip("192.168.1.77"));
+    *r.net.gateway.lock().unwrap() = Some(ip("192.168.1.70"));
+    *r.net.silent.lock().unwrap() = Some(ip("192.168.1.1"));
+    let switched = r.clock.now_ms();
+    r.run_until(100).await;
+
+    assert!(r.episodes().await.is_empty());
+    assert_eq!(started_events(&r.drain()), 0, "no episode was even opened");
+    let status = r.recorder.status();
+    assert_eq!(status.state, RecorderState::Recording);
+    let path = status.path.expect("traced");
+    assert!(path.traced_at > before && path.traced_at >= switched);
+    let recent = r.recorder.recent();
+    assert!(recent.len() > 30);
+    assert!(recent
+        .iter()
+        .all(|s| matches!(s.router, Probe::Answered { .. })));
+    assert!(r
+        .net
+        .contacted
+        .lock()
+        .unwrap()
+        .contains(&ip("192.168.1.70")));
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_router_that_ignores_ping_is_not_an_outage() {
+    let mut r = rig("router-silent").await;
+    r.start();
+    r.run_until(140).await;
+    assert!(r.episodes().await.is_empty());
+    assert_eq!(started_events(&r.drain()), 0);
+    let recent = r.recorder.recent();
+    assert!(recent.len() > 100);
+    assert!(recent
+        .iter()
+        .all(|s| matches!(s.router, Probe::Answered { .. })));
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn healthy_line_records_aggregates_and_no_episodes() {
+    let r = rig("home").await;
+    r.start();
+    r.run_until(80).await;
+    assert!(r.episodes().await.is_empty());
+
+    let rows = r.store.aggregates(None, i64::MIN, i64::MAX).await.unwrap();
+    for layer in [Layer::Router, Layer::Internet, Layer::Dns] {
+        assert!(rows.iter().any(|a| a.layer == layer), "no {layer:?} rows");
+    }
+    let router: Vec<_> = rows.iter().filter(|a| a.layer == Layer::Router).collect();
+    assert!(router.len() >= 4, "{} router buckets", router.len());
+    for a in &router {
+        assert_eq!(a.lost, 0);
+        assert!(a.sent >= 9 && a.sent <= 11, "sent {}", a.sent);
+        assert!(a.min_ms.is_some() && a.avg_ms.is_some() && a.max_ms.is_some());
+    }
+    // Only the router and the two internet targets were contacted, and the
+    // radio was never scanned.
+    let allowed: HashSet<Ipv4Addr> = ["192.168.1.1", "1.1.1.1", "8.8.8.8"]
+        .into_iter()
+        .map(ip)
+        .collect();
+    let contacted = r.net.contacted.lock().unwrap().clone();
+    assert!(contacted.is_subset(&allowed), "contacted {contacted:?}");
+    assert_eq!(r.net.wifi_scans.load(Ordering::SeqCst), 0);
+    let status = r.recorder.status();
+    assert_eq!(status.state, RecorderState::Recording);
+    assert!(status.last.is_some());
+    assert!(r.recorder.recent().len() <= 600);
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn events_are_published_for_start_and_end() {
+    let mut r = rig("recorder-router-reboot").await;
+    r.drain();
+    r.start();
+    r.run_until(100).await;
+    let events = r.drain();
+    let started: Vec<i64> = events
+        .iter()
+        .filter_map(|e| match e {
+            EventKind::RecorderEpisodeStarted { at } => Some(*at),
+            _ => None,
+        })
+        .collect();
+    let ended: Vec<&Episode> = events
+        .iter()
+        .filter_map(|e| match e {
+            EventKind::RecorderEpisodeEnded { episode } => Some(episode),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started.len(), 1);
+    assert_eq!(ended.len(), 1);
+    let start_pos = events
+        .iter()
+        .position(|e| matches!(e, EventKind::RecorderEpisodeStarted { .. }));
+    let end_pos = events
+        .iter()
+        .position(|e| matches!(e, EventKind::RecorderEpisodeEnded { .. }));
+    assert!(start_pos < end_pos);
+    assert_eq!(ended[0].started_at, started[0]);
+    assert!(
+        ended[0].id.is_some(),
+        "the stored episode's id is published"
+    );
+    assert_eq!(ended[0], &r.only_episode().await);
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn stop_returns_within_grace() {
+    let r = rig("home").await;
+    r.net.hang_ping.store(true, Ordering::SeqCst);
+    r.start();
+    r.run_until(30).await;
+    // Probes are cut at their timeout, so seconds keep coming.
+    assert!(r.recorder.recent().len() > 5);
+    let asked = Instant::now();
+    r.recorder.stop().await;
+    assert!(
+        asked.elapsed() <= RecorderConfig::default().stop_grace + Duration::from_millis(100),
+        "stop took {:?}",
+        asked.elapsed()
+    );
+    assert_eq!(r.recorder.status().state, RecorderState::Stopped);
+    let n = r.recorder.recent().len();
+    r.run_until(40).await;
+    assert_eq!(r.recorder.recent().len(), n, "nothing recorded after stop");
+    r.monitor.stop(EndReason::Quit).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_adapters_interface_event_is_not_an_outage() {
+    // Windows reports up/down for every adapter (a VPN, a virtual switch)
+    // without saying which; the active interface stays as it was.
+    let mut v: serde_json::Value = serde_json::from_str(&scenario_json("home")).unwrap();
+    v["link_events"] = serde_json::json!([
+        {"at_s": 30, "event": {"type": "interface_down"}},
+        {"at_s": 31, "event": {"type": "address_changed"}},
+        {"at_s": 32, "event": {"type": "interface_up"}}
+    ]);
+    let mut r = rig_json(&v.to_string()).await;
+    r.start();
+    r.run_until(80).await;
+    assert!(r.episodes().await.is_empty());
+    assert_eq!(started_events(&r.drain()), 0);
+    assert!(r.recorder.recent().iter().all(|s| s.events.is_empty()));
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_short_loss_of_the_interface_is_an_episode_and_a_long_one_idles() {
+    let r = rig("home").await;
+    r.start();
+    r.run_until(30).await;
+    r.net.connected.store(false, Ordering::SeqCst);
+    r.run_until(50).await;
+    r.net.connected.store(true, Ordering::SeqCst);
+    r.run_until(90).await;
+    let e = r.only_episode().await;
+    let (start, end) = (r.rel(e.started_at), r.rel(e.ended_at));
+    assert!((30_000..=36_500).contains(&start), "started at {start}");
+    assert!((50_000..=56_500).contains(&end), "ended at {end}");
+    assert_eq!(e.kind, EpisodeKind::Outage);
+    assert_eq!(e.verdict.culprit, Culprit::WifiConnection);
+    assert_eq!(
+        e.verdict.sub_cause, None,
+        "no reason code, so no side named"
+    );
+
+    // Gone for longer than the hold: the recorder idles and keeps nothing.
+    r.net.connected.store(false, Ordering::SeqCst);
+    r.run_until(300).await;
+    let status = r.recorder.status();
+    assert_eq!(status.state, RecorderState::NotConnected);
+    assert!(status.open_episode_started_at.is_none());
+    assert!(r.recorder.recent().is_empty());
+    r.net.connected.store(true, Ordering::SeqCst);
+    r.run_until(400).await;
+    assert_eq!(r.episodes().await.len(), 1, "the long loss stored nothing");
+    assert_eq!(r.recorder.status().state, RecorderState::Recording);
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_silent_isp_hop_is_retraced_once_and_stays_isp() {
+    let mut v: serde_json::Value =
+        serde_json::from_str(&scenario_json("recorder-cgnat-isp-down")).unwrap();
+    for entry in v["timeline"].as_array_mut().unwrap() {
+        entry["until_s"] = serde_json::json!(170);
+    }
+    let r = rig_json(&v.to_string()).await;
+    r.start();
+    r.run_until(25).await;
+    assert_eq!(r.net.traces.load(Ordering::SeqCst), 1);
+    r.run_until(150).await;
+    // Silent for 60 s: traced again once, which finds no ISP hop answering.
+    assert_eq!(r.net.traces.load(Ordering::SeqCst), 2);
+    assert_eq!(r.recorder.status().path.unwrap().isp, None);
+    r.run_until(240).await;
+    assert_eq!(r.net.traces.load(Ordering::SeqCst), 2);
+    let e = r.only_episode().await;
+    assert_eq!(e.verdict.culprit, Culprit::Isp);
+    r.stop().await;
+}
