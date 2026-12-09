@@ -12,6 +12,7 @@ use netlantern_platform::{NetIo, Platform};
 use serde::Serialize;
 
 use crate::auth::Auth;
+use crate::extension::Extension;
 use crate::guard::AccessPolicy;
 use crate::phone::PhoneAccess;
 use crate::refusals::RefusalLog;
@@ -125,6 +126,9 @@ pub struct AppState {
     /// Held for the whole of "Delete all data", so two at once run one
     /// after the other (the second finds an empty store).
     pub reset: Arc<tokio::sync::RwLock<()>>,
+    /// The private build's add-ons; empty in every public binary. The host
+    /// sets it before the router is built.
+    pub extensions: Vec<Arc<dyn Extension>>,
 }
 
 impl AppState {
@@ -228,6 +232,7 @@ impl AppState {
             logs: None,
             updates,
             reset: Arc::default(),
+            extensions: Vec::new(),
         }
     }
 }

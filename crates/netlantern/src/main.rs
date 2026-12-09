@@ -66,6 +66,7 @@ async fn main() -> ExitCode {
         }),
         on_open: Arc::new(|url| announce(&url, true)),
         pipe_name: pipe_name(),
+        extensions: vec![],
     };
     let host = match Host::start(opts).await {
         Ok(Started::Running(host)) => host,

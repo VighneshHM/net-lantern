@@ -33,6 +33,7 @@ use std::time::Duration;
 use crate::assets;
 use crate::auth::SessionKind;
 use crate::error::ApiError;
+use crate::extension::{self, Extension as NlExtension};
 use crate::guard::{guard, GuardState, SESSION_COOKIE};
 use crate::phone::{PhoneAccess, PhoneStatus};
 use crate::state::{AppState, HostInfo, HostKind};
@@ -44,13 +45,24 @@ use crate::ws;
 /// What no route matches goes to the UI (see [`assets`]), except under `/api`,
 /// which stays a JSON 404.
 pub fn router(state: AppState) -> Router {
+    router_with(state, &[])
+}
+
+/// [`router`] plus the routes of `extensions`, merged before the layers so the
+/// guard and the session check cover them too.
+///
+/// # Panics
+/// When an extension's name is not a simple lowercase identifier, or one of
+/// its routes is outside `/api/x/<name>/` (the message names the extension);
+/// also, as axum does, when two routes overlap.
+pub fn router_with(state: AppState, extensions: &[Arc<dyn NlExtension>]) -> Router {
     let guard_state = GuardState {
         auth: Arc::clone(&state.auth),
         policy: Arc::clone(&state.policy),
         refusals: Arc::clone(&state.refusals),
         phone: state.phone.clone(),
     };
-    Router::new()
+    let mut app = Router::new()
         .route("/api/session", post(create_session))
         .route("/api/network", get(network))
         .route("/api/network/consent", put(set_consent))
@@ -88,7 +100,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/data/reset", post(reset_data))
         .route("/api/host", get(host_info))
         .route("/api/host/autostart", put(set_autostart))
-        .route("/api/events", get(ws::events))
+        .route("/api/events", get(ws::events));
+    for extension in extensions {
+        let routes = extension.routes();
+        extension::check(extension.as_ref(), &routes);
+        app = app.merge(routes);
+    }
+    app
         // Applies only to the routes above, so it stays after the last one.
         .method_not_allowed_fallback(method_not_allowed)
         .fallback(assets::fallback)

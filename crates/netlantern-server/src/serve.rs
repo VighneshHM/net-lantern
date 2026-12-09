@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 
 use tokio::net::TcpListener;
 
-use crate::routes::router;
+use crate::routes::router_with;
 use crate::state::AppState;
 
 /// The ports Net Lantern tries by default, in order.
@@ -44,7 +44,8 @@ pub async fn run(
     state: AppState,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    axum::serve(listener, router(state))
+    let app = router_with(state.clone(), &state.extensions);
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)
         .await
 }

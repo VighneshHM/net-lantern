@@ -20,6 +20,7 @@ thiserror.workspace = true
 rusqlite.workspace = true
 tempfile.workspace = true
 reqwest.workspace = true
+axum.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 tauri-winrt-notification = "0.7"

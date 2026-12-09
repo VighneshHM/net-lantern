@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { BrowserRouter, Route, Routes } from "react-router";
+import { extensionPages } from "@netlantern/extensions";
 import { useLiveEvents } from "./api/events";
 import { ensureSession } from "./api/session";
 import { Shell } from "./components/Shell";
@@ -37,6 +38,9 @@ export function AppRoutes() {
             </Suspense>
           }
         />
+        {extensionPages.map((page) => (
+          <Route key={page.path} path={page.path} element={page.element} />
+        ))}
       </Route>
     </Routes>
   );

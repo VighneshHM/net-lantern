@@ -16,9 +16,9 @@ use netlantern_core::{
 };
 use netlantern_platform::{NetIo, Platform, SimNetwork};
 use netlantern_server::{
-    bind, router, run, AccessPolicy, AppState, Auth, Autostart, HostInfo, HostKind, LanBinder,
-    LogTaps, LoopbackLanBinder, MonitorParts, PhoneAccess, RealLanBinder, ServeError,
-    DEFAULT_PORTS,
+    bind, largest_recorder_retention, router_with, run, AccessPolicy, AppState, Auth, Autostart,
+    Extension, HostInfo, HostKind, LanBinder, LogTaps, LoopbackLanBinder, MonitorParts,
+    PhoneAccess, RealLanBinder, ServeError, DEFAULT_PORTS,
 };
 use tokio::net::TcpListener;
 
@@ -61,6 +61,8 @@ pub struct HostOptions {
     pub on_open: Arc<dyn Fn(String) + Send + Sync>,
     /// [`instance::pipe_name`] in production; unused off Windows.
     pub pipe_name: String,
+    /// Add-ons from the private build; empty in every public binary.
+    pub extensions: Vec<Arc<dyn Extension>>,
 }
 
 /// The outcome of [`Host::start`]. Returned once per run, so the size of the
@@ -151,6 +153,10 @@ impl Host {
                 (false, MonitorConfig::default(), RecorderConfig::default())
             }
         };
+        // Before the state is built, so the recorder is made with the right
+        // retention.
+        let mut recorder = recorder;
+        recorder.retention = largest_recorder_retention(&opts.extensions);
         let mut state = AppState::with_monitor(
             platform,
             netio,
@@ -171,9 +177,10 @@ impl Host {
             autostart: opts.autostart,
         };
         state.logs = opts.logs;
+        state.extensions = opts.extensions;
         let phone = phone_access(&state, port, demo);
         state.phone = Some(Arc::clone(&phone));
-        phone.attach_router(router(state.clone()));
+        phone.attach_router(router_with(state.clone(), &state.extensions));
 
         #[cfg(windows)]
         let pipe = pipe.map(|server| {
@@ -191,6 +198,9 @@ impl Host {
         state.monitor.start();
         state.recorder.start();
         state.updates.start();
+        for extension in &state.extensions {
+            extension.start(&state);
+        }
         Ok(Started::Running(Self {
             state,
             port,
@@ -215,7 +225,7 @@ impl Host {
     }
 
     /// Serves until `signal` completes, then stops the update check, phone
-    /// access, the recorder, the monitor (the session ends as `quit`) and the
+    /// access, the extensions (last started first), the recorder, the monitor (the session ends as `quit`) and the
     /// server, in that order, and lets go of the pipe so a later start can
     /// claim it.
     pub async fn serve_until(
@@ -232,6 +242,7 @@ impl Host {
         } = self;
         let monitor = Arc::clone(&state.monitor);
         let recorder = Arc::clone(&state.recorder);
+        let extensions = state.extensions.clone();
         let updates = Arc::clone(&state.updates);
         // The listener is bound, so the server is up as soon as `run` polls it.
         tokio::spawn({
@@ -243,10 +254,12 @@ impl Host {
             let monitor = Arc::clone(&monitor);
             let recorder = Arc::clone(&recorder);
             let updates = Arc::clone(&updates);
+            let extensions = extensions.clone();
             async move {
                 signal.await;
                 updates.stop();
                 phone.stop().await;
+                stop_extensions(&extensions).await;
                 recorder.stop().await;
                 monitor.stop(EndReason::Quit).await;
             }
@@ -256,6 +269,7 @@ impl Host {
         // failed before the signal.
         updates.stop();
         phone.stop().await;
+        stop_extensions(&extensions).await;
         recorder.stop().await;
         monitor.stop(EndReason::Quit).await;
         #[cfg(windows)]
@@ -268,6 +282,13 @@ impl Host {
             tracing::info!("stopped");
         }
         result
+    }
+}
+
+/// Stops extensions in the reverse of the order they started in.
+async fn stop_extensions(extensions: &[Arc<dyn Extension>]) {
+    for extension in extensions.iter().rev() {
+        extension.stop().await;
     }
 }
 

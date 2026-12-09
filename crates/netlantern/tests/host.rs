@@ -1,11 +1,12 @@
 //! The shared host: startup, the single-instance pipe and shutdown, in process.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use netlantern::host::{Backend, Host, HostError, HostOptions, Started};
 use netlantern_core::{EndReason, Metric, MonitorState, NoopNotifier, Target};
-use netlantern_server::HostKind;
+use netlantern_server::{AppState, Extension, HostKind};
 use reqwest::Client;
 use serde_json::{json, Value};
 #[cfg(windows)]
@@ -41,6 +42,7 @@ fn demo_options(pipe: &str) -> HostOptions {
         logs: None,
         on_open: Arc::new(|_url| {}),
         pipe_name: pipe.to_string(),
+        extensions: Vec::new(),
     }
 }
 
@@ -314,5 +316,90 @@ async fn port_in_use_error_keeps_the_existing_wording() {
         format!(
             "Port {port} is in use. Close the program using it or choose another with --port <number>."
         )
+    );
+}
+
+/// Counts its calls, and shows when `stop` ran relative to the recorder.
+#[derive(Default)]
+struct Probe {
+    started: AtomicUsize,
+    stopped: AtomicUsize,
+    recorder_running_at_stop: std::sync::atomic::AtomicBool,
+    recorder: std::sync::Mutex<Option<Arc<netlantern_core::Recorder>>>,
+}
+
+struct Counting(Arc<Probe>);
+
+impl Extension for Counting {
+    fn name(&self) -> &'static str {
+        "counting"
+    }
+
+    fn routes(&self) -> axum::Router<AppState> {
+        axum::Router::new().route(
+            "/api/x/counting/ping",
+            axum::routing::get(|| async { axum::Json(json!({ "pong": true })) }),
+        )
+    }
+
+    fn start(&self, state: &AppState) {
+        *self.0.recorder.lock().unwrap() = Some(Arc::clone(&state.recorder));
+        self.0.started.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn stop(&self) -> netlantern_server::StopFuture {
+        let probe = Arc::clone(&self.0);
+        Box::pin(async move {
+            let running = probe
+                .recorder
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|r| r.status().state != netlantern_core::RecorderState::Stopped);
+            // Only the first call counts: the host repeats stop after the server ends.
+            if probe.stopped.fetch_add(1, Ordering::SeqCst) == 0 {
+                probe
+                    .recorder_running_at_stop
+                    .store(running, Ordering::SeqCst);
+            }
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn extensions_start_and_stop_with_the_host() {
+    let probe = Arc::new(Probe::default());
+    let mut opts = demo_options(&unique_pipe("extensions"));
+    opts.backend = Backend::Memory;
+    opts.extensions = vec![Arc::new(Counting(Arc::clone(&probe)))];
+    let host = start_running(opts).await;
+    assert_eq!(probe.started.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.stopped.load(Ordering::SeqCst), 0);
+    let url = host.login_url();
+    let serving = Serving::new(host);
+
+    let client = browser();
+    assert_eq!(sign_in(&client, &serving, &url).await, 204);
+    let res = client
+        .get(serving.url("/api/x/counting/ping"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+
+    // Wait until the recorder has ticked, so "stopped after the extension" is
+    // visible in its state.
+    let recorder = probe.recorder.lock().unwrap().clone().unwrap();
+    let deadline = Instant::now() + WAIT;
+    while recorder.status().state == netlantern_core::RecorderState::Stopped {
+        assert!(Instant::now() < deadline, "the recorder never ran");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    serving.shut_down().await;
+    assert!(probe.stopped.load(Ordering::SeqCst) >= 1);
+    assert!(
+        probe.recorder_running_at_stop.load(Ordering::SeqCst),
+        "extensions stop before the recorder"
     );
 }
