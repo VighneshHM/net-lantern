@@ -2,16 +2,20 @@
 
 mod assess;
 mod config;
+mod evidence;
 mod model;
 mod tracker;
+mod verdict;
 
 pub use assess::{assess, Assessment};
 pub use config::{RecorderConfig, RecorderRetention};
+pub use evidence::evidence_lines;
 pub use model::{
     Confidence, Culprit, Episode, EpisodeId, EpisodeKind, Evidence, Layer, LayerState, LinkKind,
     LinkSnapshot, Missing, Probe, Second, SubCause, Verdict,
 };
 pub use tracker::{EpisodeTracker, TrackerOutput};
+pub use verdict::{judge, EpisodeInput};
 
 #[cfg(test)]
 pub(crate) mod testutil {
