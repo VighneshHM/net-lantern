@@ -869,3 +869,20 @@ async fn stopping_discards_the_open_episode_with_an_event() {
     assert!(r.episodes().await.is_empty());
     r.monitor.stop(EndReason::Quit).await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn forget_clears_the_ring_route_and_last_second() {
+    let r = rig("router-silent").await;
+    r.start();
+    r.run_until(30).await;
+    r.stop().await;
+    assert!(!r.recorder.recent().is_empty());
+    assert!(r.recorder.status().last.is_some());
+
+    r.recorder.forget();
+    assert!(r.recorder.recent().is_empty());
+    let status = r.recorder.status();
+    assert!(status.last.is_none());
+    assert!(status.path.is_none());
+    assert!(status.open_episode_started_at.is_none());
+}

@@ -963,6 +963,7 @@ async fn reset_data(
             // other reset is under way (one may be queued behind this).
             let _one_at_a_time = state.reset.write().await;
             state.monitor.start();
+            state.recorder.start();
             Err(ApiError::reset_interrupted())
         }
     }
@@ -988,9 +989,9 @@ async fn wait_for_reset(
     next.run(request).await
 }
 
-/// "Delete all data", in order: phone access off, no scan running, monitor
-/// stopped, every table emptied (one transaction), what was kept in memory
-/// forgotten, monitor started again, `data.reset` published. A failure
+/// "Delete all data", in order: phone access off, no scan running, recorder and
+/// monitor stopped, every table emptied (one transaction), what was kept in memory
+/// forgotten (the recorder's ring too), recorder and monitor started again, `data.reset` published. A failure
 /// before the tables are emptied deletes nothing and still restarts the
 /// monitor.
 async fn delete_all_data(state: &AppState) -> Result<(), ApiError> {
@@ -1006,6 +1007,7 @@ async fn delete_all_data(state: &AppState) -> Result<(), ApiError> {
         tracing::warn!("a scan did not stop in time, so no data was deleted");
         return Err(ApiError::reset_failed());
     }
+    state.recorder.stop().await;
     state.monitor.stop(EndReason::Quit).await;
     let reset = state.store.reset_all().await;
     // `BackupNotRemoved` comes after the rows were deleted: memory must
@@ -1014,11 +1016,13 @@ async fn delete_all_data(state: &AppState) -> Result<(), ApiError> {
     if cleared {
         state.scans.forget_network();
         state.monitor.forget().await;
+        state.recorder.forget();
         state.updates.forget();
         state.diagnose.forget();
         state.wifi.forget();
     }
     state.monitor.start();
+    state.recorder.start();
     if cleared {
         state.bus.publish(EventKind::DataReset {});
     }

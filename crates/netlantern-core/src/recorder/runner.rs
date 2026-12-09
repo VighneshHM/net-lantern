@@ -332,6 +332,18 @@ impl Recorder {
         status.open_episode_started_at = None;
     }
 
+    /// Drops what is kept in memory: the ring of seconds, the open episode
+    /// marker and the traced route (so `status().last` is `None` too). For
+    /// "Delete all data", after `stop`: nothing is published, and the open
+    /// episode itself lived in the stopped loop, so it is already gone.
+    pub fn forget(&self) {
+        lock(&self.inner.ring).clear();
+        let mut status = lock(&self.inner.status);
+        status.open_episode_started_at = None;
+        status.path = None;
+        status.last = None;
+    }
+
     pub fn status(&self) -> RecorderStatus {
         let mut status = lock(&self.inner.status).clone();
         status.last = lock(&self.inner.ring).back().cloned();

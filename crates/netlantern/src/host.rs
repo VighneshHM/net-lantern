@@ -214,9 +214,10 @@ impl Host {
         &self.state
     }
 
-    /// Serves until `signal` completes, then stops the update check, phone access, the recorder, the monitor
-    /// (the session ends as `quit`) and the server, in that order, and lets go
-    /// of the pipe so a later start can claim it.
+    /// Serves until `signal` completes, then stops the update check, phone
+    /// access, the recorder, the monitor (the session ends as `quit`) and the
+    /// server, in that order, and lets go of the pipe so a later start can
+    /// claim it.
     pub async fn serve_until(
         self,
         signal: impl Future<Output = ()> + Send + 'static,

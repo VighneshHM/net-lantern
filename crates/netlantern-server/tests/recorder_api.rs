@@ -152,10 +152,21 @@ async fn bad_ranges_are_400() {
     let s = Server::start("home").await;
     let (_, cookie) = s.login().await;
     for base in ["/api/recorder/episodes", "/api/recorder/aggregates"] {
-        for query in ["from=2000&to=1000", "from=0&to=34560001000", "from=abc"] {
+        for query in [
+            "from=2000&to=1000",
+            "from=0&to=34560001000",
+            "from=abc",
+            "from=-5&to=-10",
+            "from=-9223372036854775808",
+        ] {
             let (status, body) = get(&s, &cookie, &format!("{base}?{query}")).await;
             assert_eq!(status, 400, "{base}?{query}: {body}");
             assert_eq!(body["code"], "bad_request");
+        }
+        // A lone `to`, and a negative range, are fine.
+        for query in ["to=1000", "from=-10&to=-5"] {
+            let (status, body) = get(&s, &cookie, &format!("{base}?{query}")).await;
+            assert_eq!(status, 200, "{base}?{query}: {body}");
         }
         // Exactly 400 days is allowed.
         let (status, body) = get(&s, &cookie, &format!("{base}?from=0&to={}", 400 * DAY_MS)).await;
@@ -225,4 +236,58 @@ async fn episode_events_reach_the_websocket() {
     assert_eq!(seen[1]["data"]["episode"]["started_at"], 5);
     assert_eq!(seen[2]["type"], "recorder.episode_discarded");
     assert_eq!(seen[2]["data"]["started_at"], 11);
+}
+
+#[tokio::test]
+async fn delete_all_data_clears_the_recorder_and_restarts_it() {
+    let s = Server::start("home").await;
+    let (client, cookie) = s.login().await;
+    s.state.recorder.start();
+    within("a recorded second", async {
+        while s.state.recorder.recent().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    let now = s.state.clock.now_ms();
+    s.state
+        .store
+        .insert_episode(&episode(now - 2_000, now), &[second(now)])
+        .await
+        .unwrap();
+    // (`from=0` would be over the 400-day limit against today's clock.)
+    let list = format!("/api/recorder/episodes?from={}", now - DAY_MS);
+    let (_, body) = get(&s, &cookie, &list).await;
+    assert_eq!(body.as_array().unwrap().len(), 1, "{body}");
+
+    let reset_at = s.state.clock.now_ms();
+    let r = send(
+        client
+            .post(s.url("/api/data/reset"))
+            .header("cookie", &cookie)
+            .json(&serde_json::json!({ "confirm": "delete all data" })),
+    )
+    .await;
+    assert_eq!(r.status, 204, "{}", r.body);
+
+    // The recorder runs again at once, so a second from the new run may
+    // already be there; none from before the reset may be.
+    let (_, recent) = get(&s, &cookie, "/api/recorder/recent").await;
+    for sec in recent.as_array().unwrap() {
+        assert!(sec["at"].as_i64().unwrap() >= reset_at, "{sec}");
+    }
+    let (_, body) = get(&s, &cookie, &list).await;
+    assert_eq!(body, serde_json::json!([]));
+    // Recording again: the state follows the first tick of the new run.
+    within("the recorder to record again", async {
+        loop {
+            let (_, status) = get(&s, &cookie, "/api/recorder").await;
+            if status["state"] == "recording" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    s.state.recorder.stop().await;
 }
