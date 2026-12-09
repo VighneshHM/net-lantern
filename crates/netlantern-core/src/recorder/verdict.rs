@@ -63,18 +63,44 @@ impl Analysis<'_> {
     pub fn start(&self) -> Option<i64> {
         self.times.values().min().copied()
     }
+
+    /// Whether `at` lies in the episode proper (from its start, less the
+    /// timing tolerance, onward) rather than in the context before it. With
+    /// no start, every second counts.
+    pub fn in_episode(&self, at: i64) -> bool {
+        self.start().is_none_or(|t| at >= t - self.tolerance_ms)
+    }
 }
 
-/// The marker second a long episode leaves where its middle was dropped:
-/// nothing probed and nothing happened. It is no evidence of anything.
-fn is_marker(s: &Second) -> bool {
-    s.router == Probe::NotProbed
+/// The marker second a long episode leaves where its middle was dropped
+/// (see `tracker.rs`): exactly 1 ms after the last kept head second, with the
+/// same link, nothing probed and nothing happened. It is no evidence of
+/// anything. A real idle second sits on the tick grid, so it is never taken
+/// for one.
+fn is_marker(prev: Option<&Second>, s: &Second) -> bool {
+    prev.is_some_and(|p| s.at == p.at + 1 && s.link == p.link)
+        && s.router == Probe::NotProbed
         && s.upstream.is_empty()
         && s.isp == Probe::NotProbed
         && s.internet == Probe::NotProbed
         && s.dns == Probe::NotProbed
         && s.events.is_empty()
         && s.portal.is_none()
+}
+
+/// The episode's seconds split at its marker seconds, which are left out.
+fn runs(seconds: &[Second]) -> Vec<&[Second]> {
+    let mut out = vec![];
+    let mut from = 0;
+    for i in 0..seconds.len() {
+        let prev = i.checked_sub(1).map(|j| &seconds[j]);
+        if is_marker(prev, &seconds[i]) {
+            out.push(&seconds[from..i]);
+            from = i + 1;
+        }
+    }
+    out.push(&seconds[from..]);
+    out
 }
 
 /// Assesses every real second. Markers split the episode into runs that are
@@ -84,7 +110,7 @@ pub(crate) fn analyse<'a>(input: &EpisodeInput<'a>, cfg: &RecorderConfig) -> Ana
     let mut assessments = vec![];
     let mut failed: BTreeMap<Layer, i64> = BTreeMap::new();
     let mut degraded: BTreeMap<Layer, i64> = BTreeMap::new();
-    for run in input.seconds.split(is_marker) {
+    for run in runs(input.seconds) {
         for i in 0..run.len() {
             let window = &run[..=i];
             let a = assess(window, cfg);
@@ -156,7 +182,10 @@ fn decide(input: &EpisodeInput<'_>, a: &Analysis<'_>) -> Verdict {
     if input.cut_by_gap {
         return verdict(Culprit::NotSure, Confidence::Medium, vec![Missing::Asleep]);
     }
-    if a.seconds.iter().any(|s| s.portal == Some(true)) {
+    if a.seconds
+        .iter()
+        .any(|s| a.in_episode(s.at) && s.portal == Some(true))
+    {
         return verdict(Culprit::SignInPage, Confidence::High, vec![]);
     }
     let Some((&lowest, &t)) = a.times.iter().next() else {
@@ -196,8 +225,13 @@ fn decide(input: &EpisodeInput<'_>, a: &Analysis<'_>) -> Verdict {
     }
 
     // Layers at or below the culprit that went unprobed for more than 20%
-    // of the episode lower the confidence.
-    let total = a.assessments.len();
+    // of the episode (not its context before) lower the confidence.
+    let episode: Vec<&Assessment> = a
+        .assessments
+        .iter()
+        .filter(|x| a.in_episode(x.at))
+        .collect();
+    let total = episode.len();
     for layer in [
         Layer::Link,
         Layer::Router,
@@ -209,8 +243,7 @@ fn decide(input: &EpisodeInput<'_>, a: &Analysis<'_>) -> Verdict {
     .into_iter()
     .filter(|l| *l <= lowest)
     {
-        let unknown = a
-            .assessments
+        let unknown = episode
             .iter()
             .filter(|x| x.states.get(&layer) == Some(&LayerState::Unknown))
             .count();
@@ -614,8 +647,8 @@ mod tests {
     #[test]
     fn unknown_probes_lower_confidence() {
         // The internet fails with a clean ISP hop, but the router went
-        // unprobed for a third of the episode.
-        let router = format!("{} {} ok", r("none", 6), r("ok", 10));
+        // unprobed for three of the episode's eight seconds (from 8.5 s).
+        let router = format!("{} {} {}", r("ok", 11), r("none", 3), r("ok", 3));
         let s = secs(&[
             ("router", &router),
             ("isp", &r("ok", 17)),
@@ -651,6 +684,93 @@ mod tests {
         assert_eq!(v.culprit, Culprit::Router);
         assert_eq!(v.confidence, Confidence::High);
         assert!(v.missing.is_empty());
+    }
+
+    const BEYOND: &str = "No equipment past your router answers test pings on this line, so the ISP and the wider internet can't be told apart.";
+    const ISP_KEPT: &str = "The ISP's first hop kept answering.";
+
+    fn no_false_isp_lines(v: &Verdict) {
+        let t = texts(v);
+        assert!(!t.iter().any(|x| x == BEYOND), "{t:?}");
+        assert!(!t.iter().any(|x| x == ISP_KEPT), "{t:?}");
+        assert!(
+            t.iter().any(|x| x.contains("wasn't answering reliably")),
+            "{t:?}"
+        );
+        never_your_pc(v);
+    }
+
+    #[test]
+    fn isp_hop_known_but_degraded_is_internet_beyond_without_false_lines() {
+        // The ISP hop loses replies at 7 s and 9 s (degraded, not failed);
+        // the internet fails from 10 s.
+        let isp = format!("{} miss ok miss {}", r("ok", 7), r("ok", 6));
+        let s = secs(&[("isp", &isp), ("internet", &down5())]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::InternetBeyond);
+        assert_eq!(v.confidence, Confidence::Medium);
+        no_false_isp_lines(&v);
+    }
+
+    #[test]
+    fn isp_hop_known_but_unknown_is_internet_beyond_without_false_lines() {
+        // The ISP hop goes unprobed from the moment the internet fails.
+        let isp = format!("{} {}", r("ok", 10), r("none", 6));
+        let s = secs(&[("isp", &isp), ("internet", &down5())]);
+        let (_, v) = run(&s, true);
+        assert_eq!(v.culprit, Culprit::InternetBeyond);
+        assert_eq!(v.confidence, Confidence::Medium);
+        no_false_isp_lines(&v);
+    }
+
+    #[test]
+    fn unprobed_router_during_the_episode_counts_despite_long_context() {
+        // 120 s of healthy context, then a 20 s internet outage during which
+        // the router went unprobed: 20 of 141 seconds overall, but nearly all
+        // of the episode itself.
+        let router = format!("{} {} ok", r("ok", 120), r("none", 20));
+        let internet = format!("{} {} ok", r("ok", 120), r("miss", 20));
+        let s = secs(&[
+            ("router", &router),
+            ("isp", &r("ok", 141)),
+            ("internet", &internet),
+        ]);
+        let (_, v) = run(&s, true);
+        assert_eq!(v.culprit, Culprit::WiderInternet);
+        assert_eq!(v.confidence, Confidence::Medium);
+        assert_eq!(v.missing, vec![Missing::ProbesMissing(Layer::Router)]);
+    }
+
+    #[test]
+    fn a_portal_match_in_the_context_is_not_a_sign_in_page() {
+        let down = format!("{} {} ok", r("ok", 120), r("miss", 5));
+        let mut s = secs(&[("router", &down), ("internet", &down)]);
+        s[60].portal = Some(true);
+        let (_, v) = run(&s, false);
+        assert_eq!(v.culprit, Culprit::Router);
+        assert_eq!(v.confidence, Confidence::High);
+    }
+
+    #[test]
+    fn a_real_idle_second_on_the_grid_is_not_a_marker() {
+        // Seconds 12..=15 probed nothing at all, but sit on the tick grid:
+        // they are real, so the router counts as unprobed for them.
+        let router = format!("{} {} {} ok ok", r("ok", 12), r("none", 4), "ok");
+        let internet = format!("{} miss miss {} miss ok", r("ok", 10), r("none", 4));
+        let s = secs(&[("router", &router), ("internet", &internet)]);
+        assert!(s[12..16].iter().all(|x| x.router == Probe::NotProbed
+            && x.internet == Probe::NotProbed
+            && x.isp == Probe::NotProbed
+            && x.dns == Probe::NotProbed
+            && x.upstream.is_empty()));
+        let (_, v) = run(&s, false);
+        assert_eq!(v.culprit, Culprit::InternetBeyond);
+        assert!(
+            v.missing.contains(&Missing::ProbesMissing(Layer::Router)),
+            "{:?}",
+            v.missing
+        );
     }
 
     #[test]

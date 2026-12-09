@@ -18,6 +18,9 @@ pub fn evidence_lines(input: &EpisodeInput<'_>, verdict: &Verdict) -> Vec<Eviden
 const INTERNET_BEYOND: &str = "No equipment past your router answers test pings on this line, \
 so the ISP and the wider internet can't be told apart.";
 
+const ISP_UNRELIABLE: &str =
+    "The ISP's first hop wasn't answering reliably, so the fault could be there or further out.";
+
 pub(crate) fn lines(input: &EpisodeInput<'_>, a: &Analysis<'_>, v: &Verdict) -> Vec<Evidence> {
     let mut out = vec![];
     let mut push =
@@ -37,7 +40,7 @@ pub(crate) fn lines(input: &EpisodeInput<'_>, a: &Analysis<'_>, v: &Verdict) -> 
             let at = a
                 .seconds
                 .iter()
-                .find(|s| s.portal == Some(true))
+                .find(|s| a.in_episode(s.at) && s.portal == Some(true))
                 .map_or(began, |s| s.at);
             push(
                 at,
@@ -67,7 +70,13 @@ pub(crate) fn lines(input: &EpisodeInput<'_>, a: &Analysis<'_>, v: &Verdict) -> 
             let l = layer.expect("a layer culprit");
             push(began, Some(l), first_line(c, v.sub_cause, outage, a, began));
             if c == Culprit::InternetBeyond {
-                push(began, Some(Layer::Internet), INTERNET_BEYOND.into());
+                if input.isp_hop_known {
+                    // The hop is known but wasn't seen answering: say so,
+                    // rather than that no hop answers on this line.
+                    push(began, Some(Layer::Isp), ISP_UNRELIABLE.into());
+                } else {
+                    push(began, Some(Layer::Internet), INTERNET_BEYOND.into());
+                }
             }
             for below in below_lines(l, a, v, began) {
                 push(began, below.0, below.1);
@@ -162,7 +171,9 @@ fn below_lines(
         }
     }
     for (layer, name) in names {
-        if layer >= culprit || !a.has_layer(layer) {
+        // For "ISP or beyond" the ISP hop wasn't seen answering.
+        let isp_unseen = layer == Layer::Isp && v.culprit == Culprit::InternetBeyond;
+        if layer >= culprit || !a.has_layer(layer) || isp_unseen {
             continue;
         }
         let text = if unprobed(layer) {
