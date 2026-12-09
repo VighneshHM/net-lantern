@@ -327,3 +327,58 @@ The real-hardware runbook from 8b is repeated at every phase checkpoint after it
 
 ## 11. Left to the builder
 Probe rates and thresholds within the footprint target (recorded when tuned); the exact episode and storage schema; the timing tolerance in the verdict; how first-hop discovery re-traces; chart rendering; the report's visual layout within the site and app style; the licence key format; the service account the Windows service runs as; ntfy and webhook payload shapes; the heatmap interpolation details; module layout.
+
+## 12. Phase 8a record (what the engine settled on)
+
+Written at the 8a checkpoint. The values below are copied from `RecorderConfig::default()` in `crates/netlantern-core/src/recorder/config.rs`. They are Claude's calls and are tuned at the checkpoint.
+
+### 12.1 Defaults
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `tick` | 1 s | Probe round interval |
+| `probe_timeout` | 800 ms | Per-probe timeout, so a round fits in the tick |
+| `rssi_every` | 2 s | Wi-Fi signal read (`wifi_current`, never a scan) |
+| `dns_every` | 10 s | DNS probe (system resolver only) |
+| `settle` | 10 s | All-good time that closes an episode |
+| `tolerance` | 1500 ms | Probe phase tolerance when picking the first failing layer |
+| `ring` | 600 s | In-memory ring of seconds |
+| `context` | 120 s | Time kept before an episode starts (and at both ends of a long one) |
+| `long_episode` | 30 min | Past this an episode keeps only its start and a sliding end |
+| `misses_to_fail` | 2 | Consecutive misses that fail a layer |
+| `sleep_gap` | 5 s | A gap this long between ticks is treated as sleep |
+| `loss_window` | 10 s | Window for loss and slowness counts |
+| `loss_degraded` | 2 | Misses in the window that make a layer degraded |
+| `slow_seconds` | 5 | Slow seconds in the window that make a layer degraded |
+| `router_slow_ms` | 100 | Slow threshold, router |
+| `isp_slow_ms` | 150 | Slow threshold, ISP hop |
+| `internet_slow_ms` | 250 | Slow threshold, internet |
+| `rssi_floor_dbm` | -80 | Signal below this counts as weak |
+| `max_hops` | 8 | Hops traced toward 1.1.1.1 |
+| `retrace_every` | 15 min | Re-trace interval |
+| `retrace_after_silent` | 60 s | Re-trace after the ISP hop has been silent this long |
+| `internet_targets` | 1.1.1.1, 8.8.8.8 | Internet probes |
+| `tcp_fallback_port` | 443 | TCP connect fallback when ping gets no reply |
+| `disconnected_hold` | 120 s | How long a gone interface is recorded as a dropped link before the recorder idles |
+| `stop_grace` | 2 s | How long `stop` lets the tick in progress finish |
+
+### 12.2 Retention
+
+Public build: 10-second aggregates 7 days, episodes 30 days. The private build raises both through the retention seam (Task 9 of the 8a plan). The 400 days in 5.1 applies to the private build.
+
+### 12.3 Spike result: WLAN notifications
+
+`WlanRegisterNotification` delivered callbacks to the unpackaged `netlantern.exe`, so the polling fallback in the risk table is not needed. Caveat: the real 30 s run (`real_events_print_for_30_s`) was not exercised with Wi-Fi being toggled; that is checkpoint item 2.
+
+### 12.4 Footprint
+
+Release build of `netlantern.exe` (HEAD 5275493), run on the build machine against the real network (no `--demo`), own port and throwaway data folder, 30 minutes, 180 samples every 10 s (`Get-Process`, total processor time and working set). The machine has 16 logical cores.
+
+- Average CPU: 0.18% of one core (3.19 s of CPU in 1794 s); 0.011% when normalised by the 16 logical cores.
+- Working set: average 29.1 MB, peak 29.7 MB, minimum 28.3 MB (no growth over the run).
+- Targets met: below 1% average CPU and below 60 MB RAM. No fallback (adaptive probe rate) was needed.
+- Note: the recorder judged two real episodes during the run (an Outage with culprit ISP lasting 43 s about a minute after start, and a Degradation with culprit WiderInternet). They are the first real-network verdicts to look at when you do items 3 and 8.
+
+### 12.5 Event kinds
+
+The recorder publishes three event kinds on the bus: `recorder.episode_started`, `recorder.episode_ended` and `recorder.episode_discarded` (published for a dropped episode that had published a start).
