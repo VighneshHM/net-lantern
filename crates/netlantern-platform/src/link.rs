@@ -61,30 +61,29 @@ pub mod reason_code {
     pub const ROAMING_FAILURE: u32 = 0x0003_8008;
     /// The user or Windows cancelled the connection.
     pub const USER_CANCELLED: u32 = 0x0003_8001;
-    /// The Wi-Fi driver disconnected.
-    pub const DRIVER_DISCONNECTED: u32 = 0x0003_800B;
     /// The Wi-Fi driver failed an operation.
     pub const DRIVER_OPERATION_FAILURE: u32 = 0x0003_800C;
     /// Windows disconnected because the profile was changed or deleted.
     pub const PROFILE_CHANGED_OR_DELETED: u32 = 0x0002_800C;
-    /// The user turned off automatic connection for the profile.
-    pub const NO_AUTO_CONNECTION: u32 = 0x0002_8001;
 }
 
 /// Who ended the connection, from a `WLAN_REASON_CODE`. Only codes that clearly
 /// name a side map to one; everything else is `Unknown`, so the PC is never
 /// blamed on a guess.
+///
+/// Ruling: `WLAN_REASON_CODE_DRIVER_DISCONNECTED` (0x3800B) and
+/// `WLAN_REASON_CODE_NO_AUTO_CONNECTION` (0x28001) are `Unknown`, not this PC.
+/// Windows logs the driver code for unexplained drops, AP-side loss included,
+/// and the verdict must never blame "your PC" on a guess.
 pub fn disconnect_reason(wlan_reason_code: u32) -> DisconnectReason {
     use reason_code::*;
     match wlan_reason_code {
         NETWORK_NOT_AVAILABLE | NOT_VISIBLE | NO_VISIBLE_AP | ROAMING_FAILURE => {
             DisconnectReason::AccessPointWentAway
         }
-        USER_CANCELLED
-        | DRIVER_DISCONNECTED
-        | DRIVER_OPERATION_FAILURE
-        | PROFILE_CHANGED_OR_DELETED
-        | NO_AUTO_CONNECTION => DisconnectReason::ThisPcDisconnected,
+        USER_CANCELLED | DRIVER_OPERATION_FAILURE | PROFILE_CHANGED_OR_DELETED => {
+            DisconnectReason::ThisPcDisconnected
+        }
         _ => DisconnectReason::Unknown,
     }
 }
@@ -109,14 +108,15 @@ mod tests {
             (0x0003_8009, Unknown),
             // The user or Windows cancelled the connection.
             (0x0003_8001, ThisPcDisconnected),
-            // The driver disconnected.
-            (0x0003_800B, ThisPcDisconnected),
+            // The driver disconnected: Windows also logs this for AP-side
+            // drops, so it names neither side (ruling, see disconnect_reason).
+            (0x0003_800B, Unknown),
             // The driver failed an operation.
             (0x0003_800C, ThisPcDisconnected),
             // Windows disconnected: the profile changed or was deleted.
             (0x0002_800C, ThisPcDisconnected),
-            // The user turned off auto-connect.
-            (0x0002_8001, ThisPcDisconnected),
+            // Auto-connect is off: not evidence of who ended the link (ruling).
+            (0x0002_8001, Unknown),
             // No reason, the generic unknown code, and anything else.
             (0, Unknown),
             (0x0001_0001, Unknown),

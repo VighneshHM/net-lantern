@@ -13,9 +13,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::NetworkManagement::IpHelper::{
-    CancelMibChangeNotify2, MibAddInstance, MibDeleteInstance, MibInitialNotification,
-    NotifyIpInterfaceChange, NotifyUnicastIpAddressChange, MIB_IPINTERFACE_ROW,
-    MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW,
+    CancelMibChangeNotify2, GetIpInterfaceEntry, MibAddInstance, MibDeleteInstance,
+    MibInitialNotification, NotifyIpInterfaceChange, NotifyUnicastIpAddressChange,
+    MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW,
 };
 use windows::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows::Win32::NetworkManagement::WiFi::{
@@ -366,7 +366,18 @@ unsafe extern "system" fn on_interface(
             if is_loopback(&row.InterfaceLuid) {
                 return;
             }
-            let now_up = kind != MibDeleteInstance && row.Connected;
+            // The notification row carries only the family, LUID and index;
+            // its other fields (`Connected` included) are not filled in, so
+            // the current state is read back with GetIpInterfaceEntry.
+            let now_up = if kind == MibDeleteInstance {
+                false
+            } else {
+                match interface_connected(row) {
+                    Some(up) => up,
+                    // Gone already, or unreadable: nothing reliable to report.
+                    None => return,
+                }
+            };
             let key = row.InterfaceLuid.Value;
             let before = lock(&shared.connected).insert(key, now_up);
             if let Some(event) = interface_change(kind, before, now_up, now_ms()) {
@@ -374,6 +385,24 @@ unsafe extern "system" fn on_interface(
             }
         })
     };
+}
+
+/// Whether the interface named by a notification row is connected now, read
+/// with `GetIpInterfaceEntry`; `None` when the lookup fails.
+fn interface_connected(notified: &MIB_IPINTERFACE_ROW) -> Option<bool> {
+    let mut entry = MIB_IPINTERFACE_ROW {
+        Family: notified.Family,
+        InterfaceLuid: notified.InterfaceLuid,
+        InterfaceIndex: notified.InterfaceIndex,
+        ..Default::default()
+    };
+    // SAFETY: `entry` is a valid, initialised row naming the interface by
+    // family, LUID and index, as GetIpInterfaceEntry requires.
+    let rc = unsafe { GetIpInterfaceEntry(&mut entry) };
+    if rc.is_err() {
+        return None;
+    }
+    Some(entry.Connected)
 }
 
 /// The event for one interface notification, given the interface's last known
@@ -446,20 +475,12 @@ mod tests {
             wifi::WLAN_REASON_CODE_USER_CANCELLED
         );
         assert_eq!(
-            reason_code::DRIVER_DISCONNECTED,
-            wifi::WLAN_REASON_CODE_DRIVER_DISCONNECTED
-        );
-        assert_eq!(
             reason_code::DRIVER_OPERATION_FAILURE,
             wifi::WLAN_REASON_CODE_DRIVER_OPERATION_FAILURE
         );
         assert_eq!(
             reason_code::PROFILE_CHANGED_OR_DELETED,
             wifi::WLAN_REASON_CODE_PROFILE_CHANGED_OR_DELETED
-        );
-        assert_eq!(
-            reason_code::NO_AUTO_CONNECTION,
-            wifi::WLAN_REASON_CODE_NO_AUTO_CONNECTION
         );
     }
 
@@ -485,6 +506,16 @@ mod tests {
             interface_change(MibParameterNotification, None, false, 1),
             None
         );
+    }
+
+    #[test]
+    fn an_unknown_interface_reads_as_none() {
+        let row = MIB_IPINTERFACE_ROW {
+            Family: AF_INET,
+            InterfaceIndex: u32::MAX,
+            ..Default::default()
+        };
+        assert_eq!(interface_connected(&row), None);
     }
 
     /// Prints real link events for 30 s while the author toggles Wi-Fi.
