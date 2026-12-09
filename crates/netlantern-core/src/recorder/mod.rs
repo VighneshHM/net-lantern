@@ -4,6 +4,7 @@ mod assess;
 mod config;
 mod evidence;
 mod model;
+mod path;
 mod tracker;
 mod verdict;
 
@@ -14,6 +15,7 @@ pub use model::{
     Confidence, Culprit, Episode, EpisodeId, EpisodeKind, Evidence, Layer, LayerState, LinkKind,
     LinkSnapshot, Missing, Probe, Second, SubCause, Verdict,
 };
+pub use path::{hop_kind, needs_retrace, trace, HopKind, RoutePath};
 pub use tracker::{EpisodeTracker, TrackerOutput};
 pub use verdict::{judge, EpisodeInput};
 
