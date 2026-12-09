@@ -2,6 +2,7 @@
 //! 10-second aggregates, each with its own retention.
 
 use rusqlite::{params, Row};
+use serde::{Deserialize, Serialize};
 
 use super::{enum_parse, enum_text, Store, StoreError};
 use crate::model::NetworkId;
@@ -210,7 +211,7 @@ impl Store {
 }
 
 /// One 10-second bucket of one layer's probes.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Aggregate {
     pub network_id: Option<NetworkId>,
     pub layer: Layer,

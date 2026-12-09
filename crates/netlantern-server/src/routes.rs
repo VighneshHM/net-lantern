@@ -20,10 +20,11 @@ use axum::routing::{get, patch, post, put};
 use axum::Extension;
 use axum::{Json, Router};
 use netlantern_core::{
-    AckOutcome, Alert, AlertFilter, AlertId, Check, CoreError, Device, DeviceId, DevicePatch,
-    DiagnoseStart, DiagnosisId, DiagnosisRun, EndReason, EventKind, Incident, IncidentId, Metric,
-    MetricSeries, MonitorStatus, NearbyScan, NetworkId, ReplacedRouter, Resolution, RuleSettings,
-    ScanId, ScanMode, ScanSnapshot, StartOutcome, StoreError, Target, UpdateStatus, WifiStatus,
+    AckOutcome, Aggregate, Alert, AlertFilter, AlertId, Check, CoreError, Device, DeviceId,
+    DevicePatch, DiagnoseStart, DiagnosisId, DiagnosisRun, EndReason, Episode, EpisodeId,
+    EventKind, Incident, IncidentId, Metric, MetricSeries, MonitorStatus, NearbyScan, NetworkId,
+    RecorderStatus, ReplacedRouter, Resolution, RuleSettings, ScanId, ScanMode, ScanSnapshot,
+    Second, StartOutcome, StoreError, Target, UpdateStatus, WifiStatus,
 };
 use netlantern_platform::{Interface, NetworkCategory};
 use serde::{Deserialize, Serialize};
@@ -66,6 +67,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/wifi", get(wifi_status))
         .route("/api/wifi/scan", post(wifi_scan))
         .route("/api/monitor", get(monitor_status))
+        // The flight recorder's routes are read-only: nothing here starts,
+        // stops or changes the recorder or what it stored.
+        .route("/api/recorder", get(recorder_status))
+        .route("/api/recorder/recent", get(recorder_recent))
+        .route("/api/recorder/episodes", get(recorder_episodes))
+        .route("/api/recorder/episodes/{id}", get(recorder_episode))
+        .route("/api/recorder/aggregates", get(recorder_aggregates))
         .route("/api/metrics", get(metrics))
         .route("/api/alerts", get(alerts))
         .route("/api/alerts/{id}/ack", post(ack_alert))
@@ -490,6 +498,82 @@ async fn debug_info(State(state): State<AppState>) -> Result<impl IntoResponse, 
 
 async fn monitor_status(State(state): State<AppState>) -> Json<MonitorStatus> {
     Json(state.monitor.status())
+}
+
+async fn recorder_status(State(state): State<AppState>) -> Json<RecorderStatus> {
+    Json(state.recorder.status())
+}
+
+async fn recorder_recent(State(state): State<AppState>) -> Json<Vec<Second>> {
+    Json(state.recorder.recent())
+}
+
+/// The longest range the recorder routes answer. The public build keeps 7 d
+/// of aggregates and 30 d of episodes; the private build raises retention,
+/// and 400 days is the most it can keep.
+const RECORDER_MAX_RANGE_MS: i64 = 400 * 24 * HOUR_MS;
+
+#[derive(Deserialize)]
+struct RangeQuery {
+    from: Option<i64>,
+    to: Option<i64>,
+}
+
+/// `[from, to)` in Unix ms: `to` defaults to now and `from` to 24 h before
+/// `to`. `from > to` and a range over 400 days are 400s.
+fn recorder_range(
+    query: Result<Query<RangeQuery>, QueryRejection>,
+    now: i64,
+) -> Result<(i64, i64), ApiError> {
+    let Query(q) = query.map_err(bad_query)?;
+    let to = q.to.unwrap_or(now);
+    let from = q.from.unwrap_or_else(|| to.saturating_sub(24 * HOUR_MS));
+    if from > to {
+        return Err(ApiError::bad_request("from must not be after to."));
+    }
+    if to.saturating_sub(from) > RECORDER_MAX_RANGE_MS {
+        return Err(ApiError::bad_request(
+            "The range must be 400 days or shorter.",
+        ));
+    }
+    Ok((from, to))
+}
+
+/// Episodes of every network in the range, newest first. They carry no
+/// seconds (see [`Episode`]); the detail route has them.
+async fn recorder_episodes(
+    State(state): State<AppState>,
+    query: Result<Query<RangeQuery>, QueryRejection>,
+) -> Result<Json<Vec<Episode>>, ApiError> {
+    let (from, to) = recorder_range(query, state.clock.now_ms())?;
+    Ok(Json(state.store.episodes(None, from, to).await?))
+}
+
+#[derive(Serialize)]
+struct EpisodeDetail {
+    episode: Episode,
+    seconds: Vec<Second>,
+}
+
+async fn recorder_episode(
+    State(state): State<AppState>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<Json<EpisodeDetail>, ApiError> {
+    let Path(id) = id.map_err(|_| ApiError::not_found())?;
+    let (episode, seconds) = state
+        .store
+        .episode(EpisodeId(id))
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json(EpisodeDetail { episode, seconds }))
+}
+
+async fn recorder_aggregates(
+    State(state): State<AppState>,
+    query: Result<Query<RangeQuery>, QueryRejection>,
+) -> Result<Json<Vec<Aggregate>>, ApiError> {
+    let (from, to) = recorder_range(query, state.clock.now_ms())?;
+    Ok(Json(state.store.aggregates(None, from, to).await?))
 }
 
 #[derive(Deserialize)]

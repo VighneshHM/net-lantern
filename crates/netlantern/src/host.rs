@@ -11,7 +11,8 @@ use std::sync::Arc;
 #[cfg(windows)]
 use crate::instance::{self, Instance};
 use netlantern_core::{
-    Db, DiagnoseConfig, EndReason, MonitorConfig, Notifier, ScanConfig, Store, SystemClock,
+    Db, DiagnoseConfig, EndReason, MonitorConfig, Notifier, RecorderConfig, ScanConfig, Store,
+    SystemClock,
 };
 use netlantern_platform::{NetIo, Platform, SimNetwork};
 use netlantern_server::{
@@ -136,13 +137,19 @@ impl Host {
         })?;
         tracing::info!(port, "serving on 127.0.0.1");
 
-        let (demo, config) = match &opts.backend {
+        let (demo, config, recorder) = match &opts.backend {
             Backend::Demo {
                 time_scale: Some(factor),
                 ..
-            } => (true, MonitorConfig::default().scaled(*factor)),
-            Backend::Demo { .. } => (true, MonitorConfig::default()),
-            Backend::Real { .. } | Backend::Memory => (false, MonitorConfig::default()),
+            } => (
+                true,
+                MonitorConfig::default().scaled(*factor),
+                RecorderConfig::default().scaled(*factor),
+            ),
+            Backend::Demo { .. } => (true, MonitorConfig::default(), RecorderConfig::default()),
+            Backend::Real { .. } | Backend::Memory => {
+                (false, MonitorConfig::default(), RecorderConfig::default())
+            }
         };
         let mut state = AppState::with_monitor(
             platform,
@@ -154,6 +161,7 @@ impl Host {
                 config,
                 notifier: opts.notifier,
                 clock: Arc::new(SystemClock),
+                recorder,
             },
             AccessPolicy::for_port(port, &opts.dev_origins),
         );
@@ -181,6 +189,7 @@ impl Host {
         let _ = (opts.on_open, opts.pipe_name);
 
         state.monitor.start();
+        state.recorder.start();
         state.updates.start();
         Ok(Started::Running(Self {
             state,
@@ -205,7 +214,7 @@ impl Host {
         &self.state
     }
 
-    /// Serves until `signal` completes, then stops the update check, phone access, the monitor
+    /// Serves until `signal` completes, then stops the update check, phone access, the recorder, the monitor
     /// (the session ends as `quit`) and the server, in that order, and lets go
     /// of the pipe so a later start can claim it.
     pub async fn serve_until(
@@ -221,6 +230,7 @@ impl Host {
             ..
         } = self;
         let monitor = Arc::clone(&state.monitor);
+        let recorder = Arc::clone(&state.recorder);
         let updates = Arc::clone(&state.updates);
         // The listener is bound, so the server is up as soon as `run` polls it.
         tokio::spawn({
@@ -230,11 +240,13 @@ impl Host {
         let shutdown = {
             let phone = Arc::clone(&phone);
             let monitor = Arc::clone(&monitor);
+            let recorder = Arc::clone(&recorder);
             let updates = Arc::clone(&updates);
             async move {
                 signal.await;
                 updates.stop();
                 phone.stop().await;
+                recorder.stop().await;
                 monitor.stop(EndReason::Quit).await;
             }
         };
@@ -243,6 +255,7 @@ impl Host {
         // failed before the signal.
         updates.stop();
         phone.stop().await;
+        recorder.stop().await;
         monitor.stop(EndReason::Quit).await;
         #[cfg(windows)]
         if let Some(task) = pipe {
