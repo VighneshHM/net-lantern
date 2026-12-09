@@ -2,10 +2,27 @@
 
 use std::collections::VecDeque;
 
+use netlantern_platform::LinkEvent;
+
 use super::assess::{first_miss_at, Assessment};
 use super::config::RecorderConfig;
 use super::model::{Layer, LayerState, Probe, Second};
 
+/// What the tracker reports.
+///
+/// `Ended.ended_at` is the real recovery time: the timestamp of the first
+/// second after the last second with any raw fault (a missed probe on any
+/// layer, a disconnect or link-down, a disconnected link, or a probe slower
+/// than the layer's threshold). It does not depend on the loss window that
+/// keeps a layer Degraded afterwards. The episode itself only closes after the
+/// settle time of clean assessment, so this output arrives later than
+/// `ended_at`. For a gap cut, `ended_at` is the last pushed second; `gap`
+/// ignores its argument.
+///
+/// `Ended.seconds` runs from the context before the start to `ended_at`; the
+/// after-context is not included. Consumers must not assume a 1 s grid: a long
+/// episode drops its middle and leaves one marker second (all probes
+/// `NotProbed`) 1 ms after the last kept head second, off the grid.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TrackerOutput {
     Started {
@@ -26,8 +43,10 @@ struct Open {
     /// Set once the episode is long: the number of leading seconds kept for
     /// good. Everything after it is a sliding window.
     head_len: Option<usize>,
-    /// Start of the current run of fault-free seconds.
+    /// Start of the current run of assessed-clean seconds.
     good_since: Option<i64>,
+    /// First second after the last raw fault; `None` while faults continue.
+    recovery_at: Option<i64>,
 }
 
 /// Groups faulty seconds into episodes. An episode opens at the first faulty
@@ -37,6 +56,7 @@ pub struct EpisodeTracker {
     context_ms: i64,
     settle_ms: i64,
     long_ms: i64,
+    slow_ms: [f64; 3],
     /// Recent seconds from before the episode, for context and backdating.
     history: VecDeque<Second>,
     open: Option<Open>,
@@ -53,12 +73,36 @@ fn is_faulty(a: &Assessment) -> bool {
     })
 }
 
+/// Any raw fault in one second, whatever the assessment says: a missed probe,
+/// a lost link or disconnect event, or a probe over its slow threshold.
+/// `slow_ms` is router (and upstream), ISP, internet.
+fn raw_fault(s: &Second, slow_ms: &[f64; 3]) -> bool {
+    let bad = |p: &Probe, limit: Option<f64>| match p {
+        Probe::NoAnswer => true,
+        Probe::Answered { rtt_ms } => limit.is_some_and(|l| *rtt_ms > l),
+        Probe::NotProbed => false,
+    };
+    !s.link.connected
+        || s.events.iter().any(|e| {
+            matches!(
+                e,
+                LinkEvent::WifiDisconnected { .. } | LinkEvent::InterfaceDown { .. }
+            )
+        })
+        || bad(&s.router, Some(slow_ms[0]))
+        || s.upstream.iter().any(|p| bad(p, Some(slow_ms[0])))
+        || bad(&s.isp, Some(slow_ms[1]))
+        || bad(&s.internet, Some(slow_ms[2]))
+        || bad(&s.dns, None)
+}
+
 impl EpisodeTracker {
     pub fn new(cfg: &RecorderConfig) -> Self {
         Self {
             context_ms: cfg.context.as_millis() as i64,
             settle_ms: cfg.settle.as_millis() as i64,
             long_ms: cfg.long_episode.as_millis() as i64,
+            slow_ms: [cfg.router_slow_ms, cfg.isp_slow_ms, cfg.internet_slow_ms],
             history: VecDeque::new(),
             open: None,
         }
@@ -71,6 +115,11 @@ impl EpisodeTracker {
         };
 
         let at = second.at;
+        if raw_fault(&second, &self.slow_ms) {
+            open.recovery_at = None;
+        } else if open.recovery_at.is_none() {
+            open.recovery_at = Some(at);
+        }
         open.seconds.push(second);
         if faulty {
             open.good_since = None;
@@ -92,7 +141,10 @@ impl EpisodeTracker {
         }
 
         match open.good_since {
-            Some(good) if at - good >= self.settle_ms => self.close(good, false),
+            Some(good) if at - good >= self.settle_ms => {
+                let ended_at = open.recovery_at.unwrap_or(good);
+                self.close(ended_at, false)
+            }
             _ => vec![],
         }
     }
@@ -136,17 +188,26 @@ impl EpisodeTracker {
             .filter_map(|(layer, _)| first_miss_at(window, *layer))
             .min()
             .unwrap_or(at);
-        let seconds = self
+        let seconds: Vec<Second> = self
             .history
             .iter()
             .filter(|s| s.at >= started_at - self.context_ms)
             .cloned()
             .collect();
+        let mut recovery_at = None;
+        for s in seconds.iter().filter(|s| s.at >= started_at) {
+            if raw_fault(s, &self.slow_ms) {
+                recovery_at = None;
+            } else if recovery_at.is_none() {
+                recovery_at = Some(s.at);
+            }
+        }
         self.open = Some(Open {
             started_at,
             seconds,
             head_len: None,
             good_since: None,
+            recovery_at,
         });
         vec![TrackerOutput::Started { at: started_at }]
     }
@@ -234,9 +295,9 @@ mod tests {
 
     #[test]
     fn episode_opens_at_the_first_failure_and_closes_after_10_good_seconds() {
-        // Router down for seconds 200..=204. The loss rule keeps the layer
-        // degraded until the misses leave the 10 s window, so the first good
-        // second is 213, and the episode closes 10 good seconds after that.
+        // Router down for seconds 200..=204, recovering at 205. The loss rule
+        // keeps the layer degraded until 213, so the episode closes at 223,
+        // but ended_at is the real recovery.
         let (t, out) = run(240, |s| (200..205).contains(&s));
         assert!(!t.is_open());
         assert_eq!(out.len(), 2);
@@ -249,12 +310,12 @@ mod tests {
                 cut_by_gap,
             } => {
                 assert_eq!(*started_at, 200_000);
-                assert_eq!(*ended_at, 213_000);
+                assert_eq!(*ended_at, 205_000);
                 assert!(!cut_by_gap);
                 // 120 s of context before the start, through the end.
                 assert_eq!(seconds.first().unwrap().at, 80_000);
-                assert_eq!(seconds.last().unwrap().at, 213_000);
-                assert_eq!(seconds.len(), 134);
+                assert_eq!(seconds.last().unwrap().at, 205_000);
+                assert_eq!(seconds.len(), 126);
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -280,20 +341,113 @@ mod tests {
         }
     }
 
-    #[test]
-    fn flapping_within_the_settle_time_stays_one_episode() {
-        // Down 20-22, up 5 s, down 28-30, then good.
-        let (t, out) = run(90, |s| (20..23).contains(&s) || (28..31).contains(&s));
-        assert!(!t.is_open());
+    /// Like `run`, with a config and a free-form edit of each second.
+    fn run_with(
+        cfg: &RecorderConfig,
+        n: i64,
+        edit: impl Fn(i64, &mut Second),
+    ) -> (EpisodeTracker, Vec<TrackerOutput>) {
+        let mut t = EpisodeTracker::new(cfg);
+        let mut window: Vec<Second> = vec![];
+        let mut out = vec![];
+        for s in 0..n {
+            let mut x = sec(s);
+            edit(s, &mut x);
+            window.push(x.clone());
+            let a = assess(&window, cfg);
+            out.extend(t.push(x, &a));
+        }
+        (t, out)
+    }
+
+    fn counts(out: &[TrackerOutput]) -> (usize, usize) {
         let started = out
             .iter()
             .filter(|o| matches!(o, TrackerOutput::Started { .. }))
             .count();
-        let ended = out
-            .iter()
-            .filter(|o| matches!(o, TrackerOutput::Ended { .. }))
-            .count();
-        assert_eq!((started, ended), (1, 1));
+        (started, out.len() - started)
+    }
+
+    fn link_down(s: i64, x: &mut Second, ranges: &[std::ops::Range<i64>]) {
+        if ranges.iter().any(|r| r.contains(&s)) {
+            x.link.connected = false;
+        }
+    }
+
+    #[test]
+    fn flapping_within_the_settle_time_stays_one_episode() {
+        // The link drops 20-22 and 28-30; the loss rule does not hold a link
+        // failure, so only the settle time bridges the 5 clean seconds.
+        let cfg = RecorderConfig::default();
+        let (t, out) = run_with(&cfg, 90, |s, x| link_down(s, x, &[20..23, 28..31]));
+        assert!(!t.is_open());
+        assert_eq!(counts(&out), (1, 1));
+        // With no settle time the same flap is two episodes.
+        let none = RecorderConfig {
+            settle: std::time::Duration::ZERO,
+            ..RecorderConfig::default()
+        };
+        let (_, out) = run_with(&none, 90, |s, x| link_down(s, x, &[20..23, 28..31]));
+        assert_eq!(counts(&out), (2, 2));
+    }
+
+    #[test]
+    fn a_clean_stretch_of_at_least_the_settle_time_splits_the_episode() {
+        // 12 clean seconds between the drops.
+        let cfg = RecorderConfig::default();
+        let (t, out) = run_with(&cfg, 90, |s, x| link_down(s, x, &[20..23, 35..38]));
+        assert!(!t.is_open());
+        assert_eq!(counts(&out), (2, 2));
+    }
+
+    #[test]
+    fn ended_at_is_the_recovery_for_link_only_and_dns_only_faults() {
+        let cfg = RecorderConfig::default();
+        let ended = |out: &[TrackerOutput]| match &out[1] {
+            TrackerOutput::Ended {
+                started_at,
+                ended_at,
+                ..
+            } => (*started_at, *ended_at),
+            other => panic!("unexpected {other:?}"),
+        };
+        // Link down 100..=102: a 3 s blip is recorded as 3 s.
+        let (_, out) = run_with(&cfg, 160, |s, x| link_down(s, x, &[100..103, 0..0]));
+        assert_eq!(ended(&out), (100_000, 103_000));
+        // One failed DNS check at 100; the layer stays Failed until the next
+        // check is due, but the recovery is the next second.
+        let (_, out) = run_with(&cfg, 160, |s, x| {
+            if s == 100 {
+                x.dns = Probe::NoAnswer;
+            }
+        });
+        assert_eq!(ended(&out), (100_000, 101_000));
+    }
+
+    #[test]
+    fn a_pure_degradation_ends_at_the_last_slow_second() {
+        let cfg = RecorderConfig::default();
+        let (_, out) = run_with(&cfg, 160, |s, x| {
+            if (100..110).contains(&s) {
+                x.internet = Probe::Answered { rtt_ms: 400.0 };
+            }
+        });
+        match &out[1] {
+            TrackerOutput::Ended { ended_at, .. } => assert_eq!(*ended_at, 110_000),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_weak_signal_alone_opens_no_episode() {
+        let cfg = RecorderConfig::default();
+        let (t, out) = run_with(&cfg, 90, |s, x| {
+            if s >= 10 {
+                x.link.rssi_dbm = Some(-85);
+            }
+        });
+        assert!(out.is_empty());
+        assert!(!t.is_open());
     }
 
     #[test]
