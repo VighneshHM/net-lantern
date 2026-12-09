@@ -48,7 +48,9 @@ pub use recorder::{
     RecorderRetention, Second, SubCause, TrackerOutput,
 };
 pub use scan::{ReplacedRouter, ScanConfig, ScanManager, StartOutcome};
-pub use store::{Db, DevicePatch, PresenceSighting, Store, StoreError, PHONE_ACCESS_KEY};
+pub use store::{
+    Aggregate, Db, DevicePatch, PresenceSighting, Store, StoreError, PHONE_ACCESS_KEY,
+};
 pub use targets::{scan_targets, MAX_SWEEP_PREFIX};
 pub use updates::{UpdateStatus, Updates, RELEASES_API, RELEASES_PAGE_PREFIX, UPDATE_CHECK_KEY};
 pub use wifi::{

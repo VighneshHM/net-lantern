@@ -8,6 +8,7 @@ mod devices;
 mod migrations;
 mod networks;
 mod presence;
+mod recorder;
 mod reset;
 mod rules;
 mod samples;
@@ -18,6 +19,7 @@ mod settings;
 pub use db::Db;
 pub use devices::DevicePatch;
 pub use presence::PresenceSighting;
+pub use recorder::Aggregate;
 pub use settings::PHONE_ACCESS_KEY;
 
 /// Why a store call failed.

@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use super::StoreError;
 
 /// Entry `n` upgrades the schema from version `n` to `n + 1`.
-pub(crate) const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3];
+pub(crate) const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4];
 
 const SCHEMA_V1: &str = "
 CREATE TABLE networks(
@@ -86,6 +86,19 @@ CREATE INDEX incident_events_incident ON incident_events(incident_id, ts);
 
 /// When a deep scan last looked at the device's ports.
 const SCHEMA_V3: &str = "ALTER TABLE devices ADD COLUMN deep_scanned_at INTEGER;";
+
+/// The flight recorder: episodes with their per-second evidence, and
+/// 10-second aggregates. A deleted network keeps its episodes (the network
+/// becomes unknown).
+const SCHEMA_V4: &str = "
+CREATE TABLE recorder_episodes(id INTEGER PRIMARY KEY, network_id INTEGER REFERENCES networks(id) ON DELETE SET NULL,
+    started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL, kind TEXT NOT NULL, culprit TEXT NOT NULL,
+    confidence TEXT NOT NULL, verdict TEXT NOT NULL, seconds BLOB NOT NULL);
+CREATE INDEX recorder_episodes_time ON recorder_episodes(network_id, started_at);
+CREATE TABLE recorder_aggregates(network_id INTEGER, layer TEXT NOT NULL, bucket_start INTEGER NOT NULL,
+    min_ms REAL, avg_ms REAL, max_ms REAL, sent INTEGER NOT NULL, lost INTEGER NOT NULL);
+CREATE INDEX recorder_aggregates_time ON recorder_aggregates(network_id, bucket_start);
+";
 
 /// Fail with `NewerSchema` if the file is newer than `supported`.
 pub(crate) fn check_version(conn: &Connection, supported: u32) -> Result<(), StoreError> {
