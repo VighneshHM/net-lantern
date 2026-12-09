@@ -53,6 +53,9 @@ struct Net {
     /// Every address pinged, TCP-probed or resolved through, while recording.
     contacted: Mutex<HashSet<Ipv4Addr>>,
     recording: AtomicBool,
+    /// While true the interface read fails with an error other than "not
+    /// connected" (a flaky adapter query); the network itself is fine.
+    iface_error: AtomicBool,
     /// Route traces started (TTL-2 probes sent).
     traces: AtomicUsize,
     /// While false the laptop has no network: no interface, nothing answers.
@@ -71,6 +74,7 @@ impl Net {
             recording: AtomicBool::new(false),
             connected: AtomicBool::new(true),
             traces: AtomicUsize::new(0),
+            iface_error: AtomicBool::new(false),
         }
     }
 
@@ -97,6 +101,11 @@ impl Net {
 impl Platform for Net {
     async fn active_interface(&self) -> Result<Interface, PlatformError> {
         self.check()?;
+        if self.iface_error.load(Ordering::SeqCst) {
+            return Err(PlatformError::Io {
+                message: "adapter query failed".into(),
+            });
+        }
         let mut iface = self.sim.active_interface().await?;
         if let Some(g) = *self.gateway.lock().unwrap() {
             iface.gateway = g;
@@ -624,7 +633,7 @@ async fn another_adapters_interface_event_is_not_an_outage() {
 
 #[tokio::test(start_paused = true)]
 async fn a_short_loss_of_the_interface_is_an_episode_and_a_long_one_idles() {
-    let r = rig("home").await;
+    let mut r = rig("home").await;
     r.start();
     r.run_until(30).await;
     r.net.connected.store(false, Ordering::SeqCst);
@@ -642,9 +651,21 @@ async fn a_short_loss_of_the_interface_is_an_episode_and_a_long_one_idles() {
         "no reason code, so no side named"
     );
 
-    // Gone for longer than the hold: the recorder idles and keeps nothing.
+    // Gone for longer than the hold: the recorder idles and keeps nothing,
+    // and says the episode it had opened is dropped.
+    r.drain();
     r.net.connected.store(false, Ordering::SeqCst);
     r.run_until(300).await;
+    let events = r.drain();
+    let started: Vec<i64> = events
+        .iter()
+        .filter_map(|e| match e {
+            EventKind::RecorderEpisodeStarted { at } => Some(*at),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started.len(), 1);
+    assert_eq!(discarded(&events), started);
     let status = r.recorder.status();
     assert_eq!(status.state, RecorderState::NotConnected);
     assert!(status.open_episode_started_at.is_none());
@@ -656,24 +677,195 @@ async fn a_short_loss_of_the_interface_is_an_episode_and_a_long_one_idles() {
     r.stop().await;
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_long_silent_isp_hop_is_retraced_once_and_stays_isp() {
+/// The CGNAT scenario with the ISP down in each of `windows` (seconds).
+fn isp_down(windows: &[(u64, u64)]) -> String {
     let mut v: serde_json::Value =
         serde_json::from_str(&scenario_json("recorder-cgnat-isp-down")).unwrap();
-    for entry in v["timeline"].as_array_mut().unwrap() {
-        entry["until_s"] = serde_json::json!(170);
+    let template = v["timeline"].as_array().unwrap().clone();
+    let mut timeline = vec![];
+    for (from, until) in windows {
+        for entry in &template {
+            let mut e = entry.clone();
+            e["from_s"] = serde_json::json!(from);
+            e["until_s"] = serde_json::json!(until);
+            timeline.push(e);
+        }
     }
-    let r = rig_json(&v.to_string()).await;
+    v["timeline"] = serde_json::Value::Array(timeline);
+    v.to_string()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_silent_isp_hop_is_retraced_but_kept_and_stays_isp() {
+    let r = rig_json(&isp_down(&[(30, 170)])).await;
     r.start();
     r.run_until(25).await;
     assert_eq!(r.net.traces.load(Ordering::SeqCst), 1);
     r.run_until(150).await;
-    // Silent for 60 s: traced again once, which finds no ISP hop answering.
-    assert_eq!(r.net.traces.load(Ordering::SeqCst), 2);
-    assert_eq!(r.recorder.status().path.unwrap().isp, None);
+    // Silent for 60 s: traced again. The retrace ran during the outage, so
+    // the confirmed ISP hop is kept.
+    assert!(r.net.traces.load(Ordering::SeqCst) >= 2);
+    assert_eq!(
+        r.recorder.status().path.unwrap().isp,
+        Some(ip("100.64.12.1"))
+    );
     r.run_until(240).await;
-    assert_eq!(r.net.traces.load(Ordering::SeqCst), 2);
+    // At most one retrace a minute, never one a tick.
+    assert!(r.net.traces.load(Ordering::SeqCst) <= 3);
     let e = r.only_episode().await;
     assert_eq!(e.verdict.culprit, Culprit::Isp);
     r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_isp_outage_soon_after_a_long_one_is_still_isp() {
+    let r = rig_json(&isp_down(&[(30, 150), (300, 330)])).await;
+    r.start();
+    r.run_until(400).await;
+    let mut all = r.episodes().await;
+    all.sort_by_key(|e| e.started_at);
+    assert_eq!(all.len(), 2, "episodes: {all:#?}");
+    for e in &all {
+        assert_eq!(e.verdict.culprit, Culprit::Isp, "{e:#?}");
+    }
+    assert!((300_000..=301_500).contains(&r.rel(all[1].started_at)));
+    r.stop().await;
+}
+
+/// The home scenario with `link_events` added.
+fn home_with_events(events: serde_json::Value) -> serde_json::Value {
+    let mut v: serde_json::Value = serde_json::from_str(&scenario_json("home")).unwrap();
+    v["link_events"] = events;
+    v
+}
+
+fn count(events: &[EventKind], pick: fn(&EventKind) -> bool) -> usize {
+    events.iter().filter(|e| pick(e)).count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn switching_networks_with_link_events_records_no_outage() {
+    // The old Wi-Fi and its adapter go down as the new network comes up.
+    let v = home_with_events(serde_json::json!([
+        {"at_s": 30, "event": {"type": "wifi_disconnected", "reason": "unknown"}},
+        {"at_s": 30, "event": {"type": "interface_down"}}
+    ]));
+    let mut r = rig_json(&v.to_string()).await;
+    r.start();
+    r.run_until(30).await;
+    r.sim.set_interface_ip(ip("192.168.1.77"));
+    *r.net.gateway.lock().unwrap() = Some(ip("192.168.1.70"));
+    *r.net.silent.lock().unwrap() = Some(ip("192.168.1.1"));
+    r.run_until(100).await;
+
+    assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
+    let events = r.drain();
+    let started = count(&events, |e| {
+        matches!(e, EventKind::RecorderEpisodeStarted { .. })
+    });
+    let ended = count(&events, |e| {
+        matches!(e, EventKind::RecorderEpisodeEnded { .. })
+    });
+    assert_eq!(started, 0, "no episode was opened");
+    assert_eq!(ended, 0);
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn wifi_events_on_an_ethernet_line_are_not_an_outage() {
+    // On a cable, the laptop's radio drops a Wi-Fi network it was not using.
+    let mut v = home_with_events(serde_json::json!([
+        {"at_s": 30, "event": {"type": "wifi_disconnected", "reason": "access_point_went_away"}},
+        {"at_s": 34, "event": {"type": "wifi_roamed"}}
+    ]));
+    v["interface"]["kind"] = serde_json::json!("ethernet");
+    let mut r = rig_json(&v.to_string()).await;
+    r.start();
+    r.run_until(80).await;
+    assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
+    assert_eq!(started_events(&r.drain()), 0);
+    assert!(r.recorder.recent().iter().all(|s| s.events.is_empty()));
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failing_interface_read_is_not_a_lost_link() {
+    let mut r = rig("home").await;
+    r.start();
+    r.run_until(30).await;
+    r.net.iface_error.store(true, Ordering::SeqCst);
+    r.run_until(60).await;
+    assert_eq!(r.recorder.status().state, RecorderState::Recording);
+    r.net.iface_error.store(false, Ordering::SeqCst);
+    r.run_until(100).await;
+    assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
+    assert_eq!(started_events(&r.drain()), 0);
+    assert!(r.recorder.recent().iter().all(|s| s.link.connected));
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_target_that_blocks_ping_falls_back_to_tcp_on_its_own_turns() {
+    // 8.8.8.8 drops ICMP but accepts TCP 443; 1.1.1.1 answers ping.
+    let mut v: serde_json::Value = serde_json::from_str(&scenario_json("home")).unwrap();
+    for host in v["internet"].as_array_mut().unwrap() {
+        if host["ip"] == "8.8.8.8" {
+            host["ping_ms"] = serde_json::Value::Null;
+        }
+    }
+    let mut r = rig_json(&v.to_string()).await;
+    r.start();
+    r.run_until(120).await;
+    assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
+    assert_eq!(started_events(&r.drain()), 0);
+    let missed = r
+        .recorder
+        .recent()
+        .iter()
+        .filter(|s| s.internet == Probe::NoAnswer)
+        .count();
+    assert!(missed <= 1, "{missed} internet misses");
+    r.stop().await;
+}
+
+/// The `started_at` of every discarded-episode event.
+fn discarded(events: &[EventKind]) -> Vec<i64> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            EventKind::RecorderEpisodeDiscarded { started_at } => Some(*started_at),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_network_switch_discards_the_open_episode_with_an_event() {
+    // The router was down from 30 s to 44 s; the episode is still settling
+    // when the laptop moves to another network.
+    let mut r = rig("recorder-sleep").await;
+    r.start();
+    r.run_until(47).await;
+    let open = r.recorder.status().open_episode_started_at.expect("open");
+    r.sim.set_interface_ip(ip("192.168.1.77"));
+    *r.net.gateway.lock().unwrap() = Some(ip("192.168.1.23"));
+    r.run_until(120).await;
+    assert!(r.episodes().await.is_empty());
+    let events = r.drain();
+    assert_eq!(discarded(&events), vec![open]);
+    assert!(r.recorder.status().open_episode_started_at.is_none());
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn stopping_discards_the_open_episode_with_an_event() {
+    let mut r = rig("recorder-sleep").await;
+    r.start();
+    r.run_until(36).await;
+    let open = r.recorder.status().open_episode_started_at.expect("open");
+    r.drain();
+    r.recorder.stop().await;
+    assert_eq!(discarded(&r.drain()), vec![open]);
+    assert!(r.episodes().await.is_empty());
+    r.monitor.stop(EndReason::Quit).await;
 }

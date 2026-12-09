@@ -95,10 +95,15 @@ pub enum EventKind {
     /// The flight recorder opened an episode that started at `at` (Unix ms).
     #[serde(rename = "recorder.episode_started")]
     RecorderEpisodeStarted { at: i64 },
-    /// The flight recorder closed, judged and stored an episode. `id` is
-    /// `None` when storing it failed.
+    /// The flight recorder closed, judged and stored an episode.
+    /// `episode.id` is `None` when storing it failed.
     #[serde(rename = "recorder.episode_ended")]
     RecorderEpisodeEnded { episode: Episode },
+    /// The flight recorder dropped the open episode that started at
+    /// `started_at` without storing it (the network changed, the connection
+    /// stayed gone, or the recorder stopped).
+    #[serde(rename = "recorder.episode_discarded")]
+    RecorderEpisodeDiscarded { started_at: i64 },
 }
 
 /// Fan-out bus that stamps every event with a gap-free sequence number.
@@ -285,6 +290,15 @@ mod tests {
         assert_eq!(v["data"]["episode"]["id"], 2);
         assert_eq!(v["data"]["episode"]["verdict"]["culprit"], "router");
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), event);
+        let v = serde_json::to_value(
+            bus.publish(EventKind::RecorderEpisodeDiscarded { started_at: 7 }),
+        )
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"seq":3,"api_version":1,"type":"recorder.episode_discarded",
+                "data":{"started_at":7}})
+        );
     }
 
     #[test]
