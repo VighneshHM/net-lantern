@@ -127,3 +127,16 @@ async fn wifi_scan_lists_networks_or_asks_for_location() {
         Err(e) => panic!("unexpected: {e}"),
     }
 }
+
+/// Needs a real network; run with `cargo test -p netlantern-platform -- --ignored`.
+#[tokio::test]
+#[ignore]
+async fn real_ttl_1_expires_at_the_gateway() {
+    let platform = WindowsPlatform::new();
+    let iface = platform.active_interface().await.unwrap();
+    let reply = platform.ping_ttl(ip("1.1.1.1"), 1, secs(2)).await.unwrap();
+    match reply {
+        netlantern_platform::HopReply::Expired { from, .. } => assert_eq!(from, iface.gateway),
+        other => panic!("expected the gateway to answer, got {other:?}"),
+    }
+}

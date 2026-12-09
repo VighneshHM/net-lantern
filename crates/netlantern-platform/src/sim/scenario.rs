@@ -16,6 +16,8 @@ pub enum ScenarioError {
     Io(#[from] std::io::Error),
     #[error("invalid scenario JSON: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("invalid scenario: {0}")]
+    Invalid(String),
 }
 
 /// On-disk scenario format. Kept separate from the public [`crate::Interface`]
@@ -35,6 +37,9 @@ pub(super) struct Scenario {
     /// Outside hosts: they answer ping and TCP probes but are not on the LAN.
     #[serde(default)]
     pub internet: Vec<ScenarioHost>,
+    /// The routers after the gateway on the way to any internet host, in order.
+    #[serde(default)]
+    pub route: Vec<ScenarioHop>,
     /// DNS servers that never answer.
     #[serde(default)]
     pub dns_down: Vec<Ipv4Addr>,
@@ -86,10 +91,24 @@ impl From<ScenarioRule> for FirewallRuleState {
     }
 }
 
-/// One scheduled change to a device, active in a (possibly repeating) window.
+/// A router on the way out to the internet.
+#[derive(Debug, Deserialize)]
+pub(super) struct ScenarioHop {
+    pub ip: Ipv4Addr,
+    /// Round-trip time in milliseconds; `null` means the router stays silent.
+    pub ping_ms: Option<u64>,
+}
+
+/// One scheduled change to a device, route hop or internet host, active in a
+/// (possibly repeating) window. Exactly one of `ip`, `hop`, `host` is set.
 #[derive(Debug, Deserialize)]
 pub(super) struct TimelineEntry {
-    pub ip: Ipv4Addr,
+    /// A LAN device.
+    pub ip: Option<Ipv4Addr>,
+    /// An index into `route`.
+    pub hop: Option<usize>,
+    /// An internet host.
+    pub host: Option<Ipv4Addr>,
     pub from_s: u64,
     pub until_s: Option<u64>,
     pub every_s: Option<u64>,
@@ -97,6 +116,12 @@ pub(super) struct TimelineEntry {
 }
 
 impl TimelineEntry {
+    /// Whether exactly one of `ip`, `hop` and `host` is set.
+    pub fn has_one_target(&self) -> bool {
+        let set = [self.ip.is_some(), self.hop.is_some(), self.host.is_some()];
+        set.into_iter().filter(|s| *s).count() == 1
+    }
+
     /// Whether the entry applies at elapsed scenario second `t`.
     pub fn active_at(&self, t: u64) -> bool {
         if t < self.from_s {

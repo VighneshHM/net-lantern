@@ -7,12 +7,12 @@ use async_trait::async_trait;
 use super::adapters::active_adapter_guid;
 use super::arp::arp_resolve_blocking;
 use super::firewall::read_firewall_status;
-use super::icmp::ping_blocking;
+use super::icmp::{ping_blocking, ping_ttl_blocking};
 use super::netlist::read_network_category;
 use super::wlan::{wifi_bss_list_blocking, wifi_current_blocking, wifi_scan_start_blocking};
 use super::{read_adapters, read_neighbors};
 use crate::{
-    choose_interface, tcp_connect_probe, ArpEntry, FirewallStatus, Interface, MacAddr,
+    choose_interface, tcp_connect_probe, ArpEntry, FirewallStatus, HopReply, Interface, MacAddr,
     NearbyNetwork, NetworkCategory, PingReply, Platform, PlatformError, TcpProbe, WifiConnection,
 };
 
@@ -59,6 +59,17 @@ impl Platform for WindowsPlatform {
         timeout: Duration,
     ) -> Result<Option<PingReply>, PlatformError> {
         tokio::task::spawn_blocking(move || ping_blocking(ip, timeout))
+            .await
+            .map_err(join_err)?
+    }
+
+    async fn ping_ttl(
+        &self,
+        ip: Ipv4Addr,
+        ttl: u8,
+        timeout: Duration,
+    ) -> Result<HopReply, PlatformError> {
+        tokio::task::spawn_blocking(move || ping_ttl_blocking(ip, ttl, timeout))
             .await
             .map_err(join_err)?
     }

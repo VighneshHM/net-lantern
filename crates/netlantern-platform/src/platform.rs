@@ -35,6 +35,17 @@ pub struct PingReply {
     pub ttl: u8,
 }
 
+/// What one TTL-limited echo came back as.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HopReply {
+    /// The target itself answered.
+    Reached { from: Ipv4Addr, rtt: Duration },
+    /// A router on the way dropped the packet because its TTL ran out.
+    Expired { from: Ipv4Addr, rtt: Duration },
+    /// Nothing came back within the timeout.
+    Silent,
+}
+
 /// Windows neighbor-cache states for an ARP entry.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -162,6 +173,18 @@ pub trait Platform: Send + Sync {
         ip: Ipv4Addr,
         timeout: Duration,
     ) -> Result<Option<PingReply>, PlatformError>;
+
+    /// ICMP echo whose IP TTL is `ttl`, so the router `ttl` hops away answers
+    /// with `Expired`. The default says nothing ever answers; implementations
+    /// that can probe override it.
+    async fn ping_ttl(
+        &self,
+        _ip: Ipv4Addr,
+        _ttl: u8,
+        _timeout: Duration,
+    ) -> Result<HopReply, PlatformError> {
+        Ok(HopReply::Silent)
+    }
 
     /// Actively resolve `ip` to a MAC address. `Ok(None)` means nobody answered.
     async fn arp_resolve(
