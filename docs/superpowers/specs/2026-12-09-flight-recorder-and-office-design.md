@@ -339,14 +339,15 @@ Written at the 8a checkpoint. The values below are copied from `RecorderConfig::
 | `tick` | 1 s | Probe round interval |
 | `probe_timeout` | 800 ms | Per-probe timeout, so a round fits in the tick |
 | `rssi_every` | 2 s | Wi-Fi signal read (`wifi_current`, never a scan) |
-| `dns_every` | 10 s | DNS probe (system resolver only) |
+| `dns_every` | 10 s | DNS probe: one lookup sent straight to the interface's first DNS server (see 12.6). After a missed lookup the next one runs on the next tick, and the layer fails only on `misses_to_fail` misses in a row |
 | `settle` | 10 s | All-good time that closes an episode |
 | `tolerance` | 1500 ms | Probe phase tolerance when picking the first failing layer |
 | `ring` | 600 s | In-memory ring of seconds |
 | `context` | 120 s | Time kept before an episode starts (and at both ends of a long one) |
 | `long_episode` | 30 min | Past this an episode keeps only its start and a sliding end |
-| `misses_to_fail` | 2 | Consecutive misses that fail a layer |
+| `misses_to_fail` | 2 | Consecutive misses that fail a layer (DNS lookups included) |
 | `sleep_gap` | 5 s | A gap this long between ticks is treated as sleep |
+| `wake_grace` | 20 s | After a sleep, seconds with no link (not connected, a disconnect, the Wi-Fi reassociating) are not recorded for up to this long, until the link is back; past it a missing link counts as usual. Scaled in the demo like the other durations |
 | `loss_window` | 10 s | Window for loss and slowness counts |
 | `loss_degraded` | 2 | Misses in the window that make a layer degraded |
 | `slow_seconds` | 5 | Slow seconds in the window that make a layer degraded |
@@ -359,7 +360,7 @@ Written at the 8a checkpoint. The values below are copied from `RecorderConfig::
 | `retrace_after_silent` | 60 s | Re-trace after the ISP hop has been silent this long |
 | `internet_targets` | 1.1.1.1, 8.8.8.8 | Internet probes |
 | `tcp_fallback_port` | 443 | TCP connect fallback when ping gets no reply |
-| `disconnected_hold` | 120 s | How long a gone interface is recorded as a dropped link before the recorder idles |
+| `disconnected_hold` | 10 min | How long a gone interface is recorded as a dropped link. Past it the open episode is judged and stored as it stands (its last evidence line says the connection was still down) and the recorder idles until a network comes back |
 | `stop_grace` | 2 s | How long `stop` lets the tick in progress finish |
 
 ### 12.2 Retention
@@ -372,13 +373,22 @@ Public build: 10-second aggregates 7 days, episodes 30 days. The private build r
 
 ### 12.4 Footprint
 
-Release build of `netlantern.exe` (HEAD 5275493), run on the build machine against the real network (no `--demo`), own port and throwaway data folder, 30 minutes, 180 samples every 10 s (`Get-Process`, total processor time and working set). The machine has 16 logical cores.
+Release build of `netlantern.exe` (HEAD 5275493), run on the machine the implementer ran on (a 16-logical-core Windows machine; not confirmed to be the author's laptop) against the real network (no `--demo`), own port and throwaway data folder, 30 minutes, 180 samples every 10 s (`Get-Process`, total processor time and working set). The figures come from process metrics and the log only: the recorder's status API answered 401 to the implementer's session during the run, so nothing was read through the API.
 
 - Average CPU: 0.18% of one core (3.19 s of CPU in 1794 s); 0.011% when normalised by the 16 logical cores.
 - Working set: average 29.1 MB, peak 29.7 MB, minimum 28.3 MB (no growth over the run).
 - Targets met: below 1% average CPU and below 60 MB RAM. No fallback (adaptive probe rate) was needed.
-- Note: the recorder judged two real episodes during the run (an Outage with culprit ISP lasting 43 s about a minute after start, and a Degradation with culprit WiderInternet). They are the first real-network verdicts to look at when you do items 3 and 8.
+- Note: the log shows the recorder judged two real episodes during the run: an Outage with culprit ISP lasting 43 s about a minute after start, and a Degradation with culprit WiderInternet. Neither was investigated, so both are unconfirmed and may be false positives. The ISP one fits the fault fixed after the final review (an ISP hop that stops answering pings while the internet still answers was recorded as an ISP outage; see 12.6), so it may not happen with the current build. Checkpoint item 8 asks the author to inspect them.
 
 ### 12.5 Event kinds
 
-The recorder publishes three event kinds on the bus: `recorder.episode_started`, `recorder.episode_ended` and `recorder.episode_discarded` (published for a dropped episode that had published a start).
+The recorder publishes three event kinds on the bus: `recorder.episode_started`, `recorder.episode_ended` and `recorder.episode_discarded` (published for a dropped episode that had published a start: on a network switch or when the recorder stops). An episode still open when the network has been gone for `disconnected_hold` is stored and ends with `recorder.episode_ended`, not discarded.
+
+### 12.6 Deviations from 5.1
+
+- **DNS probe.** It sends one lookup straight to the interface's first DNS server, not through the system resolver, and there is no second lookup through 1.1.1.1 on failure. An interface with no DNS server leaves the layer unprobed.
+- **DNS failure needs two misses in a row.** One slow answer (a cold cache, a busy resolver) is no outage. After a miss the next lookup runs on the next tick rather than after `dns_every`, so a real DNS outage is still seen within about 2 s; once lookups answer again the normal 10 s cadence resumes.
+- **After-context.** 5.1 says the 1-second data from 2 minutes before to 2 minutes after an episode is saved. The engine stores about 120 s before the start, but after the recovery only the roughly 10 s settle tail.
+- **ISP and upstream hops only count once the internet fails.** An ISP or private upstream hop that stops answering pings, or loses or slows replies, while the internet targets still answer opens and holds no episode: ISP edge routers rate-limit ICMP to themselves, and a double-NAT modem that is removed, or a full-tunnel VPN that comes up, leaves a stale hop that goes silent. Such a hop is kept in the stored seconds as evidence, and its failure counts once the internet stops answering too, unless the internet went on answering for longer than the timing tolerance after the hop went quiet (then the silence predates the outage). Cost: a pure ISP-hop outage with the internet still working is not recorded.
+- **Waking from sleep.** For up to `wake_grace` after a sleep, until the link is back, seconds with no link are not recorded and disconnect events are dropped, so a Wi-Fi that is still reassociating is not stored as a dropped connection. Cost: a genuine drop right at wake is missed for up to 20 s.
+- **A network gone for long.** Past `disconnected_hold` (10 min) the open episode is judged over what was seen and stored, never dropped, with `ended_at` at the last recorded second.
