@@ -43,7 +43,7 @@ use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
 use super::assess::assess;
-use super::config::RecorderConfig;
+use super::config::{ms, RecorderConfig};
 use super::model::{Episode, Layer, LayerState, LinkKind, LinkSnapshot, Probe, Second};
 use super::path::{needs_retrace, trace, RoutePath};
 use super::probe;
@@ -113,10 +113,6 @@ struct Inner {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn ms(d: Duration) -> i64 {
-    i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
 }
 
 /// Whether `every` has passed since `last` (always, the first time).

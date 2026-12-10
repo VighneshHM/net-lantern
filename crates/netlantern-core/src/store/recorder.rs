@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{enum_parse, enum_text, Store, StoreError};
 use crate::model::NetworkId;
-use crate::recorder::{Episode, EpisodeId, Layer, RecorderRetention, Second, Verdict};
+use crate::recorder::{ms, Episode, EpisodeId, Layer, RecorderRetention, Second, Verdict};
 
 fn json_error(e: serde_json::Error) -> StoreError {
     StoreError::Sqlite(format!("recorder data could not be (de)serialized: {e}"))
@@ -191,8 +191,8 @@ impl Store {
     /// Delete aggregates older than `r.aggregates` and episodes that ended
     /// before `r.episodes`, in one transaction.
     pub async fn prune_recorder(&self, now: i64, r: &RecorderRetention) -> Result<(), StoreError> {
-        let aggregates = now.saturating_sub(r.aggregates.as_millis() as i64);
-        let episodes = now.saturating_sub(r.episodes.as_millis() as i64);
+        let aggregates = now.saturating_sub(ms(r.aggregates));
+        let episodes = now.saturating_sub(ms(r.episodes));
         self.db
             .call(move |c| {
                 let tx = c.transaction()?;
@@ -455,6 +455,35 @@ mod tests {
         assert_eq!(
             count(&db, "SELECT COUNT(*) FROM recorder_episodes").await,
             1
+        );
+    }
+
+    #[tokio::test]
+    async fn retention_of_duration_max_keeps_everything() {
+        let (db, store) = store();
+        let now = 100 * DAY;
+        store
+            .insert_aggregates(&[aggregate(None, 1), aggregate(None, now - 1)])
+            .await
+            .unwrap();
+        for (from, to) in [(1, 2), (now - 2, now - 1)] {
+            store
+                .insert_episode(&episode(None, from, to), &[])
+                .await
+                .unwrap();
+        }
+        let forever = RecorderRetention {
+            aggregates: Duration::MAX,
+            episodes: Duration::MAX,
+        };
+        store.prune_recorder(now, &forever).await.unwrap();
+        assert_eq!(
+            count(&db, "SELECT COUNT(*) FROM recorder_aggregates").await,
+            2
+        );
+        assert_eq!(
+            count(&db, "SELECT COUNT(*) FROM recorder_episodes").await,
+            2
         );
     }
 

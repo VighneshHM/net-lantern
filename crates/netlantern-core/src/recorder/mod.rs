@@ -11,6 +11,7 @@ mod tracker;
 mod verdict;
 
 pub use assess::{assess, Assessment};
+pub(crate) use config::ms;
 pub use config::{RecorderConfig, RecorderRetention};
 pub use evidence::evidence_lines;
 pub use model::{

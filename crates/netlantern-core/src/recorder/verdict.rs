@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use netlantern_platform::{DisconnectReason, LinkEvent};
 
 use super::assess::{assess, first_miss_at, Assessment};
-use super::config::RecorderConfig;
+use super::config::{ms, RecorderConfig};
 use super::evidence::lines;
 use super::model::{
     Confidence, Culprit, EpisodeKind, Layer, LayerState, LinkKind, Missing, Probe, Second,
@@ -141,7 +141,7 @@ pub(crate) fn analyse<'a>(input: &EpisodeInput<'a>, cfg: &RecorderConfig) -> Ana
         assessments,
         kind,
         times,
-        tolerance_ms: cfg.tolerance.as_millis() as i64,
+        tolerance_ms: ms(cfg.tolerance),
         rssi_floor_dbm: cfg.rssi_floor_dbm,
     }
 }

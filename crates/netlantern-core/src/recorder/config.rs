@@ -3,7 +3,14 @@
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-/// How long each kind of recorder data is kept.
+/// A duration in whole milliseconds, saturating at `i64::MAX` (so
+/// `Duration::MAX` reads as "forever", never as a negative number).
+pub(crate) fn ms(d: Duration) -> i64 {
+    i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// How long each kind of recorder data is kept. `Duration::MAX` keeps it
+/// forever.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecorderRetention {
     pub aggregates: Duration,

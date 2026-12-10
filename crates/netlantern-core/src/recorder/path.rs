@@ -6,7 +6,7 @@ use std::net::Ipv4Addr;
 use netlantern_platform::{HopReply, Platform};
 use serde::{Deserialize, Serialize};
 
-use super::config::RecorderConfig;
+use super::config::{ms, RecorderConfig};
 
 /// What kind of network an address on the route belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,7 +90,6 @@ pub fn needs_retrace(
     gateway_changed: bool,
     cfg: &RecorderConfig,
 ) -> bool {
-    let ms = |d: std::time::Duration| i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
     gateway_changed
         || now.saturating_sub(path.traced_at) >= ms(cfg.retrace_every)
         || isp_silent_since.is_some_and(|s| now.saturating_sub(s) >= ms(cfg.retrace_after_silent))

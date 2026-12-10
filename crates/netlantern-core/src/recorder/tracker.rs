@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use netlantern_platform::LinkEvent;
 
 use super::assess::{first_miss_at, Assessment};
-use super::config::RecorderConfig;
+use super::config::{ms, RecorderConfig};
 use super::model::{Layer, LayerState, Probe, Second};
 
 /// What the tracker reports.
@@ -99,9 +99,9 @@ fn raw_fault(s: &Second, slow_ms: &[f64; 3]) -> bool {
 impl EpisodeTracker {
     pub fn new(cfg: &RecorderConfig) -> Self {
         Self {
-            context_ms: cfg.context.as_millis() as i64,
-            settle_ms: cfg.settle.as_millis() as i64,
-            long_ms: cfg.long_episode.as_millis() as i64,
+            context_ms: ms(cfg.context),
+            settle_ms: ms(cfg.settle),
+            long_ms: ms(cfg.long_episode),
             slow_ms: [cfg.router_slow_ms, cfg.isp_slow_ms, cfg.internet_slow_ms],
             history: VecDeque::new(),
             open: None,
@@ -173,7 +173,7 @@ impl EpisodeTracker {
         let at = second.at;
         self.history.push_back(second);
         // Enough to cover the context plus the run of misses being backdated.
-        let keep_from = at - self.context_ms - 60_000;
+        let keep_from = at.saturating_sub(self.context_ms).saturating_sub(60_000);
         while self.history.front().is_some_and(|s| s.at < keep_from) {
             self.history.pop_front();
         }
