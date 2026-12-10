@@ -48,7 +48,7 @@ impl Analysis<'_> {
     }
 
     /// The assessment of the latest real second at or before `at`.
-    fn assessment_at(&self, at: i64) -> Option<&Assessment> {
+    pub fn assessment_at(&self, at: i64) -> Option<&Assessment> {
         self.assessments.iter().rev().find(|a| a.at <= at)
     }
 
@@ -114,15 +114,15 @@ pub(crate) fn analyse<'a>(input: &EpisodeInput<'a>, cfg: &RecorderConfig) -> Ana
         for i in 0..run.len() {
             let window = &run[..=i];
             let a = assess(window, cfg);
-            for (layer, state) in &a.states {
+            for (layer, state) in a.faults() {
                 match state {
                     LayerState::Failed => {
                         // Backdated to the first miss of the run that failed it.
-                        let t = first_miss_at(window, *layer).unwrap_or(a.at);
-                        failed.entry(*layer).or_insert(t);
+                        let t = first_miss_at(window, layer).unwrap_or(a.at);
+                        failed.entry(layer).or_insert(t);
                     }
                     LayerState::Degraded => {
-                        degraded.entry(*layer).or_insert(a.at);
+                        degraded.entry(layer).or_insert(a.at);
                     }
                     _ => {}
                 }
@@ -481,6 +481,36 @@ mod tests {
             t.contains(&"The router kept answering.".to_string()),
             "{t:?}"
         );
+    }
+
+    #[test]
+    fn a_hop_silent_long_before_the_internet_failed_is_never_isp() {
+        // The ISP hop went quiet at 3 s (a VPN came up); the internet only
+        // failed from 10 s.
+        let isp = format!("{} {}", r("ok", 3), r("miss", 13));
+        let s = secs(&[("isp", &isp), ("internet", &down5())]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_ne!(v.culprit, Culprit::Isp);
+        assert_eq!(v.culprit, Culprit::InternetBeyond);
+        assert_eq!(v.confidence, Confidence::Medium);
+        assert_eq!(v.evidence[0].at, 10_000);
+    }
+
+    #[test]
+    fn dns_failing_beside_a_silent_isp_hop_is_dns_without_a_false_isp_line() {
+        let isp = format!("{} {}", r("ok", 5), r("miss", 13));
+        let dns = format!("none ok {} miss miss {} ok", r("none", 8), r("none", 3));
+        let s = secs(&[("isp", &isp), ("dns", &dns)]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::Dns);
+        let t = texts(&v);
+        assert!(!t.contains(&ISP_KEPT.to_string()), "{t:?}");
+        assert!(t.contains(
+            &"The ISP's first hop didn't answer test pings reliably, though traffic still passed."
+                .to_string()
+        ));
     }
 
     #[test]

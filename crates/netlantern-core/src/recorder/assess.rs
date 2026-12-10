@@ -1,8 +1,8 @@
 //! The second-by-second judgement of every layer (pure).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::config::RecorderConfig;
+use super::config::{ms, RecorderConfig};
 use netlantern_platform::LinkEvent;
 
 use super::model::{Layer, LayerState, LinkKind, Probe, Second};
@@ -12,6 +12,24 @@ use super::model::{Layer, LayerState, LinkKind, Probe, Second};
 pub struct Assessment {
     pub at: i64,
     pub states: BTreeMap<Layer, LayerState>,
+    /// Layers whose trouble is kept in `states` as evidence but counts as no
+    /// fault (see `assess`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub discounted: BTreeSet<Layer>,
+}
+
+impl Assessment {
+    /// The layers that count as trouble: failed or degraded, and not
+    /// discounted.
+    pub fn faults(&self) -> impl Iterator<Item = (Layer, LayerState)> + '_ {
+        self.states
+            .iter()
+            .filter(|(l, s)| {
+                matches!(s, LayerState::Failed | LayerState::Degraded)
+                    && !self.discounted.contains(l)
+            })
+            .map(|(l, s)| (*l, *s))
+    }
 }
 
 /// How many seconds a duration spans at the configured tick (at least one).
@@ -33,7 +51,11 @@ fn disconnect_event(s: &Second) -> bool {
 pub fn assess(window: &[Second], cfg: &RecorderConfig) -> Assessment {
     let mut states = BTreeMap::new();
     let Some(last) = window.last() else {
-        return Assessment { at: 0, states };
+        return Assessment {
+            at: 0,
+            states,
+            discounted: BTreeSet::new(),
+        };
     };
     let loss_n = ticks(cfg.loss_window, cfg);
 
@@ -81,10 +103,52 @@ pub fn assess(window: &[Second], cfg: &RecorderConfig) -> Assessment {
         ),
     );
     states.insert(Layer::Dns, dns_state(window, cfg));
+    let discounted = discounted_hops(window, &states, cfg);
     Assessment {
         at: last.at,
         states,
+        discounted,
     }
+}
+
+/// The ISP and upstream hops whose trouble is no fault. An outage means the
+/// internet is unusable, so a hop that stops answering pings (or loses or
+/// slows replies) while the internet still answers is not one: edge routers
+/// rate-limit ICMP to themselves, and a VPN or a changed modem can leave a
+/// stale hop. A hop's failure counts only once the internet stops answering
+/// too, and only if the internet did not go on answering for longer than the
+/// timing tolerance after the hop went quiet (then the hop was quiet before
+/// the outage, and says nothing about it). A hop's degradation counts while
+/// the internet is degraded or down.
+fn discounted_hops(
+    window: &[Second],
+    states: &BTreeMap<Layer, LayerState>,
+    cfg: &RecorderConfig,
+) -> BTreeSet<Layer> {
+    let internet = states.get(&Layer::Internet).copied();
+    let answers = matches!(internet, Some(LayerState::Ok | LayerState::Degraded));
+    let tolerance = ms(cfg.tolerance);
+    [Layer::Upstream, Layer::Isp]
+        .into_iter()
+        .filter(|layer| match states.get(layer) {
+            Some(LayerState::Failed) => {
+                answers || internet_answered_during_misses(window, *layer, tolerance)
+            }
+            Some(LayerState::Degraded) => internet == Some(LayerState::Ok),
+            _ => false,
+        })
+        .collect()
+}
+
+/// Whether the internet answered during `layer`'s run of misses that ends at
+/// the last second, more than `tolerance_ms` after the run began.
+fn internet_answered_during_misses(window: &[Second], layer: Layer, tolerance_ms: i64) -> bool {
+    let Some(from) = first_miss_at(window, layer) else {
+        return false;
+    };
+    window.iter().rev().take_while(|s| s.at >= from).any(|s| {
+        s.at > from.saturating_add(tolerance_ms) && matches!(s.internet, Probe::Answered { .. })
+    })
 }
 
 fn severity(s: LayerState) -> u8 {
@@ -330,6 +394,73 @@ mod tests {
         w[8].upstream[1] = Probe::NoAnswer;
         w[9].upstream[1] = Probe::NoAnswer;
         assert_eq!(state(&w, Layer::Upstream), Some(LayerState::Failed));
+    }
+
+    /// Seconds `0..n` with an ISP hop and one upstream hop answering.
+    fn with_hops(n: i64) -> Vec<Second> {
+        (0..n)
+            .map(|i| {
+                let mut s = sec(i);
+                s.isp = Probe::Answered { rtt_ms: 9.0 };
+                s.upstream = vec![Probe::Answered { rtt_ms: 4.0 }];
+                s
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_silent_hop_while_the_internet_answers_is_discounted_but_kept() {
+        let mut w = with_hops(10);
+        for s in w.iter_mut().skip(7) {
+            s.isp = Probe::NoAnswer;
+            s.upstream = vec![Probe::NoAnswer];
+        }
+        let a = assess(&w, &cfg());
+        // Still visible as evidence...
+        assert_eq!(a.states[&Layer::Isp], LayerState::Failed);
+        assert_eq!(a.states[&Layer::Upstream], LayerState::Failed);
+        // ...but no fault.
+        assert!(a.discounted.contains(&Layer::Isp));
+        assert!(a.discounted.contains(&Layer::Upstream));
+        assert_eq!(a.faults().count(), 0);
+        // A hop that only loses some replies is no fault either.
+        let mut w = with_hops(10);
+        w[5].isp = Probe::NoAnswer;
+        w[8].isp = Probe::NoAnswer;
+        let a = assess(&w, &cfg());
+        assert_eq!(a.states[&Layer::Isp], LayerState::Degraded);
+        assert_eq!(a.faults().count(), 0);
+    }
+
+    #[test]
+    fn a_silent_hop_counts_once_the_internet_fails_with_it() {
+        let mut w = with_hops(12);
+        for s in w.iter_mut().skip(9) {
+            s.isp = Probe::NoAnswer;
+            s.internet = Probe::NoAnswer;
+        }
+        let a = assess(&w, &cfg());
+        assert!(a.discounted.is_empty());
+        let faults: Vec<Layer> = a.faults().map(|(l, _)| l).collect();
+        assert_eq!(faults, vec![Layer::Isp, Layer::Internet]);
+    }
+
+    #[test]
+    fn a_hop_silent_well_before_the_internet_failed_does_not_count() {
+        // The hop went quiet at 2 s (a VPN came up, say); the internet only
+        // fails from 8 s. The old silence is not an ISP fault.
+        let mut w = with_hops(12);
+        for s in w.iter_mut().skip(2) {
+            s.isp = Probe::NoAnswer;
+        }
+        for s in w.iter_mut().skip(8) {
+            s.internet = Probe::NoAnswer;
+        }
+        let a = assess(&w, &cfg());
+        assert_eq!(a.states[&Layer::Isp], LayerState::Failed);
+        assert!(a.discounted.contains(&Layer::Isp));
+        let faults: Vec<Layer> = a.faults().map(|(l, _)| l).collect();
+        assert_eq!(faults, vec![Layer::Internet]);
     }
 
     #[test]

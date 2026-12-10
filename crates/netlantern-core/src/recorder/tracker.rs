@@ -66,15 +66,13 @@ pub struct EpisodeTracker {
 /// degradation of anything but the Wi-Fi signal alone (a permanently weak
 /// signal is context for a verdict, not an episode).
 fn is_faulty(a: &Assessment) -> bool {
-    a.states.iter().any(|(layer, state)| match state {
-        LayerState::Failed => true,
-        LayerState::Degraded => *layer != Layer::Link,
-        _ => false,
-    })
+    a.faults()
+        .any(|(layer, state)| state == LayerState::Failed || layer != Layer::Link)
 }
 
 /// Any raw fault in one second, whatever the assessment says: a missed probe,
-/// a lost link or disconnect event, or a probe over its slow threshold.
+/// a lost link or disconnect event, or a probe over its slow threshold. ISP
+/// and upstream hops count only in a second the internet did not answer.
 /// `slow_ms` is router (and upstream), ISP, internet.
 fn raw_fault(s: &Second, slow_ms: &[f64; 3]) -> bool {
     let bad = |p: &Probe, limit: Option<f64>| match p {
@@ -82,6 +80,9 @@ fn raw_fault(s: &Second, slow_ms: &[f64; 3]) -> bool {
         Probe::Answered { rtt_ms } => limit.is_some_and(|l| *rtt_ms > l),
         Probe::NotProbed => false,
     };
+    // A hop past the router that misses while the internet answers is no
+    // fault (see `assess`).
+    let hops_count = !matches!(s.internet, Probe::Answered { .. });
     !s.link.connected
         || s.events.iter().any(|e| {
             matches!(
@@ -90,8 +91,9 @@ fn raw_fault(s: &Second, slow_ms: &[f64; 3]) -> bool {
             )
         })
         || bad(&s.router, Some(slow_ms[0]))
-        || s.upstream.iter().any(|p| bad(p, Some(slow_ms[0])))
-        || bad(&s.isp, Some(slow_ms[1]))
+        || (hops_count
+            && (s.upstream.iter().any(|p| bad(p, Some(slow_ms[0])))
+                || bad(&s.isp, Some(slow_ms[1]))))
         || bad(&s.internet, Some(slow_ms[2]))
         || bad(&s.dns, None)
 }
@@ -182,10 +184,9 @@ impl EpisodeTracker {
         }
         let window = self.history.make_contiguous();
         let started_at = assessment
-            .states
-            .iter()
-            .filter(|(_, st)| **st == LayerState::Failed)
-            .filter_map(|(layer, _)| first_miss_at(window, *layer))
+            .faults()
+            .filter(|(_, st)| *st == LayerState::Failed)
+            .filter_map(|(layer, _)| first_miss_at(window, layer))
             .min()
             .unwrap_or(at);
         let seconds: Vec<Second> = self
@@ -448,6 +449,52 @@ mod tests {
         });
         assert!(out.is_empty());
         assert!(!t.is_open());
+    }
+
+    #[test]
+    fn a_silent_isp_or_upstream_hop_while_the_internet_answers_opens_no_episode() {
+        // For five minutes the hops drop pings in bursts (an edge router
+        // rate-limiting ICMP), once for a whole minute, while the internet
+        // answers every second.
+        let cfg = RecorderConfig::default();
+        let (t, out) = run_with(&cfg, 300, |s, x| {
+            x.isp = Probe::Answered { rtt_ms: 9.0 };
+            x.upstream = vec![Probe::Answered { rtt_ms: 4.0 }];
+            if s % 20 < 5 || (100..160).contains(&s) {
+                x.isp = Probe::NoAnswer;
+            }
+            if s % 30 < 3 {
+                x.upstream = vec![Probe::NoAnswer];
+            }
+        });
+        assert!(out.is_empty(), "{out:?}");
+        assert!(!t.is_open());
+    }
+
+    #[test]
+    fn a_silent_hop_does_not_hold_or_stretch_an_internet_outage() {
+        // The internet and the ISP hop fail together at 100..110; the hop
+        // keeps dropping pings afterwards while the internet answers.
+        let cfg = RecorderConfig::default();
+        let (t, out) = run_with(&cfg, 200, |s, x| {
+            x.isp = Probe::Answered { rtt_ms: 9.0 };
+            if (100..110).contains(&s) {
+                x.internet = Probe::NoAnswer;
+            }
+            if s >= 100 {
+                x.isp = Probe::NoAnswer;
+            }
+        });
+        assert!(!t.is_open());
+        assert_eq!(counts(&out), (1, 1));
+        match &out[1] {
+            TrackerOutput::Ended {
+                started_at,
+                ended_at,
+                ..
+            } => assert_eq!((*started_at, *ended_at), (100_000, 110_000)),
+            other => panic!("unexpected {other:?}"),
+        }
     }
 
     #[test]

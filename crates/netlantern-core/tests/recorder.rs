@@ -388,6 +388,48 @@ async fn isp_hop_down_with_cgnat_route_is_isp() {
     r.stop().await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_isp_hop_that_rate_limits_ping_on_a_healthy_line_is_no_episode() {
+    // The ISP hop drops pings for 4 s of every 20, and for 45 s from 100 s,
+    // while the internet answers throughout.
+    let mut r = rig("recorder-isp-hop-rate-limited").await;
+    r.start();
+    r.run_until(25).await;
+    let path = r.recorder.status().path.expect("traced");
+    assert_eq!(path.isp, Some(ip("100.64.12.1")));
+    r.run_until(300).await;
+    assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
+    assert_eq!(started_events(&r.drain()), 0, "no episode was even opened");
+    // The hop's silence is still recorded, as evidence.
+    let recent = r.recorder.recent();
+    assert!(recent.iter().any(|s| s.isp == Probe::NoAnswer));
+    assert!(recent
+        .iter()
+        .all(|s| matches!(s.internet, Probe::Answered { .. })));
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_real_isp_outage_on_a_rate_limited_hop_is_still_isp() {
+    // As above, plus a real ISP outage from 200 s to 230 s: the hop, the
+    // route past it and the internet all go silent.
+    let mut v: serde_json::Value =
+        serde_json::from_str(&scenario_json("recorder-isp-hop-rate-limited")).unwrap();
+    let outage: serde_json::Value = serde_json::from_str(&isp_down(&[(200, 230)])).unwrap();
+    let timeline = v["timeline"].as_array_mut().unwrap();
+    timeline.extend(outage["timeline"].as_array().unwrap().iter().cloned());
+    let r = rig_json(&v.to_string()).await;
+    r.start();
+    r.run_until(300).await;
+    let e = r.only_episode().await;
+    assert_eq!(e.kind, EpisodeKind::Outage);
+    assert_eq!(e.verdict.culprit, Culprit::Isp);
+    assert_eq!(e.verdict.confidence, Confidence::High);
+    let start = r.rel(e.started_at);
+    assert!((200_000..=201_500).contains(&start), "started at {start}");
+    r.stop().await;
+}
+
 /// The CGNAT scenario with every hop past the router silent.
 fn silent_route() -> String {
     let mut v: serde_json::Value =

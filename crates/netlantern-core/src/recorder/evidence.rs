@@ -176,7 +176,13 @@ fn below_lines(
         if layer >= culprit || !a.has_layer(layer) || isp_unseen {
             continue;
         }
-        let text = if unprobed(layer) {
+        let quiet = a
+            .assessment_at(at)
+            .is_some_and(|x| x.discounted.contains(&layer));
+        let text = if quiet {
+            // A hop that stopped answering pings while traffic still passed.
+            format!("{name} didn't answer test pings reliably, though traffic still passed.")
+        } else if unprobed(layer) {
             format!("{name} went unchecked for much of this time.")
         } else {
             format!("{name} kept answering.")
