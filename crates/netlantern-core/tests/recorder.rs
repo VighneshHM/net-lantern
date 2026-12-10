@@ -214,7 +214,7 @@ impl NetIo for Lookups {
         let miss = self.dns_down.load(Ordering::SeqCst)
             || self
                 .dns_misses
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                 .is_ok();
         if miss {
             // Slower than the probe timeout.
