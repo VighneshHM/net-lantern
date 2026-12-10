@@ -21,6 +21,9 @@
 //!   still an episode. Past that the open episode is judged and stored as it
 //!   stands (never dropped), and the recorder idles until a network comes
 //!   back.
+//! - After a sleep the Wi-Fi may need a few seconds to reassociate. For up
+//!   to `wake_grace`, until the link is back, seconds without a link are
+//!   not recorded and disconnects are dropped, so waking up is no outage.
 //! - The route is traced in a background task, so a slow trace never delays
 //!   the 1 s probes. A trace on a working line leaves out hops that do not
 //!   answer a plain ping; a retrace during an outage keeps the hops
@@ -184,6 +187,9 @@ struct LoopState {
     disconnected_since: Option<i64>,
     /// When the last tick finished.
     last_tick_end: Option<i64>,
+    /// Set after a sleep: until then, or until the link is back, seconds
+    /// without a link are not recorded (see `tick`).
+    wake_until: Option<i64>,
     tracker: EpisodeTracker,
     gateway_answered_ping: bool,
     router_missed: bool,
@@ -218,6 +224,7 @@ impl LoopState {
             last_iface_check: None,
             disconnected_since: None,
             last_tick_end: None,
+            wake_until: None,
             tracker: EpisodeTracker::new(cfg),
             gateway_answered_ping: false,
             router_missed: false,
@@ -421,6 +428,7 @@ impl Inner {
         st.stop_trace();
         st.iface = None;
         st.disconnected_since = None;
+        st.wake_until = None;
         st.gateway_answered_ping = false;
         st.router_missed = false;
         st.internet_missed.iter_mut().for_each(|m| *m = false);
@@ -549,11 +557,13 @@ impl Inner {
 
     /// Whether this tick reads the interface: every 5 s, and at once when a
     /// disconnect or adapter event arrived or the router missed its last
-    /// probe, so a network switch is seen before an episode can open.
+    /// probe, so a network switch is seen before an episode can open; every
+    /// tick while waking up.
     fn interface_due(&self, st: &LoopState, events: &[LinkEvent], now: i64) -> bool {
-        events
-            .iter()
-            .any(|e| is_adapter_event(e) || matches!(e, LinkEvent::WifiDisconnected { .. }))
+        st.wake_until.is_some()
+            || events
+                .iter()
+                .any(|e| is_adapter_event(e) || matches!(e, LinkEvent::WifiDisconnected { .. }))
             || st.router_missed
             || due(st.last_iface_check, now, INTERFACE_EVERY)
     }
@@ -571,7 +581,9 @@ impl Inner {
             self.clear_ring();
             st.isp_silent_since = None;
             st.last_iface_check = None;
+            st.last_wifi = None;
             st.bucket_start = None;
+            st.wake_until = Some(now.saturating_add(ms(self.cfg.wake_grace)));
         }
 
         // 2. Link events, 3. an interface to record on.
@@ -610,7 +622,9 @@ impl Inner {
         // longer than one probe timeout.
         let cfg = &self.cfg;
         let wifi_due = kind == LinkKind::Wifi
-            && (due(st.last_wifi, now, cfg.rssi_every) || events.iter().any(is_wifi_event));
+            && (due(st.last_wifi, now, cfg.rssi_every)
+                || events.iter().any(is_wifi_event)
+                || st.wake_until.is_some());
         let dns_due = st.dns_next || due(st.last_dns, now, cfg.dns_every);
         let turn = (!cfg.internet_targets.is_empty())
             .then(|| st.internet_turn % cfg.internet_targets.len());
@@ -684,6 +698,7 @@ impl Inner {
         );
 
         // 5. What the interface read says (see the module docs).
+        let read_ok = matches!(read, Read::Iface(_));
         match read {
             Read::Iface(iface) => {
                 if st
@@ -717,6 +732,30 @@ impl Inner {
             self.handle(st, out, true).await;
             self.reset(st);
             return self.set_state(RecorderState::NotConnected, now);
+        }
+        if let Some(until) = st.wake_until {
+            // Waking up: the link drops and comes back as the Wi-Fi
+            // reassociates. Its disconnects are part of waking, and a second
+            // without a link is not recorded at all (so no fault, and no
+            // empty second either), until the link is back or the grace
+            // runs out; past that a missing link counts as usual.
+            events.retain(|e| {
+                !matches!(
+                    e,
+                    LinkEvent::WifiDisconnected { .. } | LinkEvent::InterfaceDown { .. }
+                )
+            });
+            let wifi_up = match &wifi {
+                Some(reading) => reading.is_some(),
+                None => st.wifi_connected,
+            };
+            let linked =
+                read_ok && st.disconnected_since.is_none() && (kind != LinkKind::Wifi || wifi_up);
+            if linked || now >= until {
+                st.wake_until = None;
+            } else {
+                return self.set_state(RecorderState::NotConnected, now);
+            }
         }
         self.set_state(RecorderState::Recording, now);
 

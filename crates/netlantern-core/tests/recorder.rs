@@ -1109,3 +1109,57 @@ async fn two_missed_dns_lookups_in_a_row_are_a_dns_episode() {
     assert!(!gaps.is_empty() && gaps.iter().all(|g| *g >= 9), "{gaps:?}");
     r.stop().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn waking_from_sleep_while_the_wifi_reconnects_is_no_episode() {
+    // The laptop sleeps for 10 minutes at 30 s and wakes with its Wi-Fi
+    // still reassociating: Windows reports a disconnect and no network for
+    // about 10 s, then reconnects.
+    let v = home_with_events(serde_json::json!([
+        {"at_s": 31, "event": {"type": "wifi_disconnected", "reason": "unknown"}},
+        {"at_s": 40, "event": {"type": "wifi_connected", "bssid": "50:C7:BF:3A:11:05"}}
+    ]));
+    let mut r = rig_json(&v.to_string()).await;
+    r.start();
+    r.run_until(30).await;
+    r.net.connected.store(false, Ordering::SeqCst);
+    r.clock.jump(600_000);
+    r.run_until(40).await;
+    r.net.connected.store(true, Ordering::SeqCst);
+    r.run_until(100).await;
+    assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
+    assert_eq!(started_events(&r.drain()), 0);
+    let recent = r.recorder.recent();
+    assert!(recent.len() > 40);
+    // The reconnecting seconds were not recorded as a dropped link, nor as
+    // empty seconds.
+    assert!(recent.iter().all(|s| s.link.connected));
+    assert!(recent.iter().all(|s| s.router != Probe::NotProbed));
+    assert_eq!(r.recorder.status().state, RecorderState::Recording);
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_link_still_down_after_the_wake_grace_is_an_episode() {
+    let r = rig("home").await;
+    r.start();
+    r.run_until(30).await;
+    r.net.connected.store(false, Ordering::SeqCst);
+    r.clock.jump(600_000);
+    let woke = r.clock.now_ms();
+    r.run_until(90).await;
+    r.net.connected.store(true, Ordering::SeqCst);
+    r.run_until(150).await;
+    let e = r.only_episode().await;
+    assert_eq!(e.kind, EpisodeKind::Outage);
+    assert_eq!(e.verdict.culprit, Culprit::WifiConnection);
+    // It starts when the 20 s grace runs out and ends at the reconnect.
+    let start = e.started_at - woke;
+    assert!(
+        (19_000..=23_000).contains(&start),
+        "started {start} ms after waking"
+    );
+    let end = r.rel(e.ended_at) - 600_000;
+    assert!((90_000..=96_500).contains(&end), "ended at {end}");
+    r.stop().await;
+}

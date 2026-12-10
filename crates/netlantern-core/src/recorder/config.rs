@@ -44,6 +44,10 @@ pub struct RecorderConfig {
     pub long_episode: Duration,
     pub misses_to_fail: u32,
     pub sleep_gap: Duration,
+    /// After a sleep, how long a missing link (not connected, a disconnect,
+    /// the Wi-Fi reassociating) is taken as part of waking up rather than as
+    /// a fault. It ends early at the first second the link is back.
+    pub wake_grace: Duration,
     pub loss_window: Duration,
     /// Misses within `loss_window` that make a layer degraded.
     pub loss_degraded: u32,
@@ -81,6 +85,7 @@ impl Default for RecorderConfig {
             long_episode: Duration::from_secs(30 * 60),
             misses_to_fail: 2,
             sleep_gap: Duration::from_secs(5),
+            wake_grace: Duration::from_secs(20),
             loss_window: Duration::from_secs(10),
             loss_degraded: 2,
             slow_seconds: 5,
@@ -117,11 +122,33 @@ impl RecorderConfig {
             context: s(self.context),
             long_episode: s(self.long_episode),
             sleep_gap: s(self.sleep_gap),
+            wake_grace: s(self.wake_grace),
             loss_window: s(self.loss_window),
             retrace_every: s(self.retrace_every),
             retrace_after_silent: s(self.retrace_after_silent),
             disconnected_hold: s(self.disconnected_hold),
             ..self.clone()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_and_demo_scaling_of_the_hold_and_wake_grace() {
+        let d = RecorderConfig::default();
+        assert_eq!(d.disconnected_hold, Duration::from_secs(600));
+        assert_eq!(d.wake_grace, Duration::from_secs(20));
+        let s = d.scaled(10);
+        assert_eq!(s.disconnected_hold, Duration::from_secs(60));
+        assert_eq!(s.wake_grace, Duration::from_secs(2));
+    }
+
+    #[test]
+    fn ms_saturates() {
+        assert_eq!(ms(Duration::from_millis(1500)), 1500);
+        assert_eq!(ms(Duration::MAX), i64::MAX);
     }
 }
