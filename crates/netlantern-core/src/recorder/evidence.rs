@@ -5,7 +5,7 @@
 
 use super::config::RecorderConfig;
 use super::model::{
-    Culprit, EpisodeKind, Evidence, Layer, LinkKind, Missing, Second, SubCause, Verdict,
+    Culprit, EpisodeKind, Evidence, Layer, LinkKind, Missing, Probe, Second, SubCause, Verdict,
 };
 use super::verdict::{analyse, culprit_layer, Analysis, EpisodeInput};
 
@@ -17,6 +17,12 @@ pub fn evidence_lines(input: &EpisodeInput<'_>, verdict: &Verdict) -> Vec<Eviden
 
 const INTERNET_BEYOND: &str = "No equipment past your router answers test pings on this line, \
 so the ISP and the wider internet can't be told apart.";
+
+/// As [`INTERNET_BEYOND`], when a device past the router (a modem or
+/// another router) answers, so the line never contradicts the one saying it
+/// kept answering.
+const BEYOND_MODEM: &str = "No equipment further out than your modem answers test pings on this \
+line, so the ISP and the wider internet can't be told apart.";
 
 const ISP_UNRELIABLE: &str =
     "The ISP's first hop wasn't answering reliably, so the fault could be there or further out.";
@@ -75,7 +81,17 @@ pub(crate) fn lines(input: &EpisodeInput<'_>, a: &Analysis<'_>, v: &Verdict) -> 
                     // rather than that no hop answers on this line.
                     push(began, Some(Layer::Isp), ISP_UNRELIABLE.into());
                 } else {
-                    push(began, Some(Layer::Internet), INTERNET_BEYOND.into());
+                    let modem_answers = a.seconds.iter().any(|s| {
+                        s.upstream
+                            .iter()
+                            .any(|p| matches!(p, Probe::Answered { .. }))
+                    });
+                    let text = if modem_answers {
+                        BEYOND_MODEM
+                    } else {
+                        INTERNET_BEYOND
+                    };
+                    push(began, Some(Layer::Internet), text.into());
                 }
             }
             for below in below_lines(l, a, v, began) {

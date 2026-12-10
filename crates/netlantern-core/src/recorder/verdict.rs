@@ -834,6 +834,26 @@ mod tests {
     }
 
     #[test]
+    fn double_nat_without_an_isp_hop_never_contradicts_itself() {
+        // A modem (another router) between the router and the ISP answers;
+        // nothing past it does.
+        let s = secs(&[("upstream", &r("ok", 16)), ("internet", &down5())]);
+        let (_, v) = run(&s, false);
+        assert_eq!(v.culprit, Culprit::InternetBeyond);
+        assert_eq!(v.confidence, Confidence::Medium);
+        let t = texts(&v);
+        assert!(!t.contains(&BEYOND.to_string()), "{t:?}");
+        assert!(t.contains(
+            &"No equipment further out than your modem answers test pings on this line, so the ISP and the wider internet can't be told apart."
+                .to_string()
+        ), "{t:?}");
+        assert!(
+            t.contains(&"The devices between your router and the ISP kept answering.".to_string()),
+            "{t:?}"
+        );
+    }
+
+    #[test]
     fn evidence_lines_matches_judge() {
         let s = secs(&[("router", &down5()), ("internet", &down5())]);
         let input = EpisodeInput {
