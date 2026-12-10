@@ -47,7 +47,7 @@ use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
 use super::assess::assess;
-use super::config::{ms, RecorderConfig};
+use super::config::{ms, RecorderConfig, RecorderRetention};
 use super::model::{Episode, Layer, LayerState, LinkKind, LinkSnapshot, Probe, Second};
 use super::path::{needs_retrace, trace, RoutePath};
 use super::probe;
@@ -352,6 +352,11 @@ impl Recorder {
         let mut status = lock(&self.inner.status).clone();
         status.last = lock(&self.inner.ring).back().cloned();
         status
+    }
+
+    /// How long this recorder keeps its episodes and aggregates.
+    pub fn retention(&self) -> RecorderRetention {
+        self.inner.cfg.retention
     }
 
     /// The ring buffer of recent seconds, oldest first.

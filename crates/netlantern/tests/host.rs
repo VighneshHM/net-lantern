@@ -403,3 +403,45 @@ async fn extensions_start_and_stop_with_the_host() {
         "extensions stop before the recorder"
     );
 }
+
+/// Asks for longer recorder retention than the default, and nothing else.
+struct Keeper;
+
+impl Extension for Keeper {
+    fn name(&self) -> &'static str {
+        "keeper"
+    }
+
+    fn recorder_retention(&self) -> Option<netlantern_core::RecorderRetention> {
+        Some(netlantern_core::RecorderRetention {
+            aggregates: Duration::from_secs(400 * 86_400),
+            episodes: Duration::MAX,
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_running_recorder_keeps_data_as_long_as_an_extension_asks() {
+    let mut opts = demo_options(&unique_pipe("retention"));
+    opts.backend = Backend::Memory;
+    opts.extensions = vec![Arc::new(Keeper)];
+    let host = start_running(opts).await;
+    assert_eq!(
+        host.state().recorder.retention(),
+        netlantern_core::RecorderRetention {
+            aggregates: Duration::from_secs(400 * 86_400),
+            episodes: Duration::MAX,
+        }
+    );
+    Serving::new(host).shut_down().await;
+
+    // Without extensions, the public defaults.
+    let mut opts = demo_options(&unique_pipe("retention-default"));
+    opts.backend = Backend::Memory;
+    let host = start_running(opts).await;
+    assert_eq!(
+        host.state().recorder.retention(),
+        netlantern_core::RecorderRetention::default()
+    );
+    Serving::new(host).shut_down().await;
+}
