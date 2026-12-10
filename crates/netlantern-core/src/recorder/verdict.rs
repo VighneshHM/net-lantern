@@ -13,13 +13,15 @@ use super::model::{
 };
 
 /// One finished episode, as the tracker hands it over: its seconds (context
-/// before the start through the recovery), whether a clock gap cut it, and
-/// whether the route has a known ISP hop.
+/// before the start through the recovery), whether a clock gap cut it,
+/// whether the route has a known ISP hop, and whether it was closed before it
+/// recovered (the network stayed gone for `disconnected_hold`).
 #[derive(Clone, Copy, Debug)]
 pub struct EpisodeInput<'a> {
     pub seconds: &'a [Second],
     pub cut_by_gap: bool,
     pub isp_hop_known: bool,
+    pub still_down: bool,
 }
 
 /// The per-second assessment of an episode, and the time each layer first
@@ -368,6 +370,7 @@ mod tests {
             seconds,
             cut_by_gap: false,
             isp_hop_known,
+            still_down: false,
         };
         judge(&input, &RecorderConfig::default())
     }
@@ -576,6 +579,7 @@ mod tests {
             seconds: &s,
             cut_by_gap: true,
             isp_hop_known: false,
+            still_down: false,
         };
         let (_, v) = judge(&input, &RecorderConfig::default());
         assert_eq!(v.culprit, Culprit::NotSure);
@@ -804,12 +808,39 @@ mod tests {
     }
 
     #[test]
+    fn an_episode_closed_while_still_down_says_so_and_never_recovered() {
+        let s = secs(&[
+            ("link", &format!("{} {}", r("up", 10), r("down", 20))),
+            ("router", &format!("{} {}", r("ok", 10), r("miss", 20))),
+            ("internet", &format!("{} {}", r("ok", 10), r("miss", 20))),
+        ]);
+        let input = EpisodeInput {
+            seconds: &s,
+            cut_by_gap: false,
+            isp_hop_known: false,
+            still_down: true,
+        };
+        let (kind, v) = judge(&input, &RecorderConfig::default());
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::WifiConnection);
+        let t = texts(&v);
+        assert!(!t.iter().any(|x| x.contains("answered again")), "{t:?}");
+        let last = v.evidence.last().unwrap();
+        assert_eq!(
+            last.text,
+            "The connection was still down after 19 s, so recording paused until a network came back."
+        );
+        assert_eq!(last.at, 29_000);
+    }
+
+    #[test]
     fn evidence_lines_matches_judge() {
         let s = secs(&[("router", &down5()), ("internet", &down5())]);
         let input = EpisodeInput {
             seconds: &s,
             cut_by_gap: false,
             isp_hop_known: false,
+            still_down: false,
         };
         let (_, v) = judge(&input, &RecorderConfig::default());
         assert_eq!(evidence_lines(&input, &v), v.evidence);

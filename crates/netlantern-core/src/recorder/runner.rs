@@ -18,8 +18,9 @@
 //!   fails otherwise or times out leaves the last interface standing. Gone
 //!   while recording, the interface is recorded as a dropped link for
 //!   `disconnected_hold`, so a router reboot that takes the Wi-Fi down is
-//!   still an episode. Past that the recorder idles: it records nothing and
-//!   drops the open episode, as when the laptop leaves a network.
+//!   still an episode. Past that the open episode is judged and stored as it
+//!   stands (never dropped), and the recorder idles until a network comes
+//!   back.
 //! - The route is traced in a background task, so a slow trace never delays
 //!   the 1 s probes. A trace on a working line leaves out hops that do not
 //!   answer a plain ping; a retrace during an outage keeps the hops
@@ -566,7 +567,7 @@ impl Inner {
             .is_some_and(|l| now.saturating_sub(l) > ms(self.cfg.sleep_gap))
         {
             let out = st.tracker.gap(now);
-            self.handle(st, out).await;
+            self.handle(st, out, false).await;
             self.clear_ring();
             st.isp_silent_since = None;
             st.last_iface_check = None;
@@ -711,6 +712,9 @@ impl Inner {
             .is_some_and(|d| now.saturating_sub(d) > ms(self.cfg.disconnected_hold))
         {
             tracing::info!("not connected for a while; the recorder waits for a network");
+            // The episode is judged and stored as it stands, never dropped.
+            let out = st.tracker.cut();
+            self.handle(st, out, true).await;
             self.reset(st);
             return self.set_state(RecorderState::NotConnected, now);
         }
@@ -795,7 +799,7 @@ impl Inner {
             st.portal_due = true;
         }
         let out = st.tracker.push(second, &assessment);
-        self.handle(st, out).await;
+        self.handle(st, out, false).await;
 
         // 8. Aggregates, 9. pruning.
         self.aggregate(st, now).await;
@@ -807,7 +811,9 @@ impl Inner {
     }
 
     /// Publishes started episodes; judges, stores and publishes ended ones.
-    async fn handle(&self, st: &mut LoopState, out: Vec<TrackerOutput>) {
+    /// `still_down`: the episodes end because the network stayed gone, not
+    /// because it recovered.
+    async fn handle(&self, st: &mut LoopState, out: Vec<TrackerOutput>, still_down: bool) {
         for o in out {
             match o {
                 TrackerOutput::Started { at } => {
@@ -826,6 +832,7 @@ impl Inner {
                         seconds: &seconds,
                         cut_by_gap,
                         isp_hop_known: seconds.iter().any(|s| s.isp != Probe::NotProbed),
+                        still_down,
                     };
                     let (kind, verdict) = judge(&input, &self.cfg);
                     tracing::info!(

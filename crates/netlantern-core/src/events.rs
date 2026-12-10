@@ -100,8 +100,8 @@ pub enum EventKind {
     #[serde(rename = "recorder.episode_ended")]
     RecorderEpisodeEnded { episode: Episode },
     /// The flight recorder dropped the open episode that started at
-    /// `started_at` without storing it (the network changed, the connection
-    /// stayed gone, or the recorder stopped).
+    /// `started_at` without storing it (the network changed or the recorder
+    /// stopped).
     #[serde(rename = "recorder.episode_discarded")]
     RecorderEpisodeDiscarded { started_at: i64 },
 }

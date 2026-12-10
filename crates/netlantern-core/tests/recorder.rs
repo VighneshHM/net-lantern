@@ -751,7 +751,7 @@ async fn another_adapters_interface_event_is_not_an_outage() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_short_loss_of_the_interface_is_an_episode_and_a_long_one_idles() {
+async fn a_short_loss_of_the_interface_is_an_episode_and_a_long_one_is_stored_then_idles() {
     let mut r = rig("home").await;
     r.start();
     r.run_until(30).await;
@@ -770,29 +770,70 @@ async fn a_short_loss_of_the_interface_is_an_episode_and_a_long_one_idles() {
         "no reason code, so no side named"
     );
 
-    // Gone for longer than the hold: the recorder idles and keeps nothing,
-    // and says the episode it had opened is dropped.
+    // Gone for longer than the hold (10 min): the episode is judged and
+    // stored as it stands, then the recorder idles.
     r.drain();
     r.net.connected.store(false, Ordering::SeqCst);
-    r.run_until(300).await;
+    r.run_until(90 + 660).await;
     let events = r.drain();
-    let started: Vec<i64> = events
+    assert_eq!(started_events(&events), 1);
+    assert!(discarded(&events).is_empty(), "nothing is discarded");
+    let ended: Vec<&Episode> = events
         .iter()
         .filter_map(|e| match e {
-            EventKind::RecorderEpisodeStarted { at } => Some(*at),
+            EventKind::RecorderEpisodeEnded { episode } => Some(episode),
             _ => None,
         })
         .collect();
-    assert_eq!(started.len(), 1);
-    assert_eq!(discarded(&events), started);
+    assert_eq!(ended.len(), 1);
+    let mut all = r.episodes().await;
+    all.sort_by_key(|e| e.started_at);
+    assert_eq!(all.len(), 2, "{all:#?}");
+    let long = &all[1];
+    assert_eq!(ended[0], long);
+    assert!(matches!(
+        long.verdict.culprit,
+        Culprit::WifiConnection | Culprit::NotSure
+    ));
+    let (start, end) = (r.rel(long.started_at), r.rel(long.ended_at));
+    assert!((90_000..=96_500).contains(&start), "started at {start}");
+    assert!(end - start >= 600_000, "lasted {} ms", end - start);
+    assert!(long
+        .verdict
+        .evidence
+        .iter()
+        .all(|x| !x.text.contains("answered again")));
     let status = r.recorder.status();
     assert_eq!(status.state, RecorderState::NotConnected);
     assert!(status.open_episode_started_at.is_none());
     assert!(r.recorder.recent().is_empty());
     r.net.connected.store(true, Ordering::SeqCst);
-    r.run_until(400).await;
-    assert_eq!(r.episodes().await.len(), 1, "the long loss stored nothing");
+    r.run_until(90 + 760).await;
+    assert_eq!(r.episodes().await.len(), 2);
     assert_eq!(r.recorder.status().state, RecorderState::Recording);
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_three_minute_loss_of_the_network_is_one_stored_episode() {
+    // A router reboot that takes the Wi-Fi away for three minutes.
+    let mut r = rig("home").await;
+    r.start();
+    r.run_until(30).await;
+    r.net.connected.store(false, Ordering::SeqCst);
+    r.run_until(210).await;
+    r.net.connected.store(true, Ordering::SeqCst);
+    r.run_until(260).await;
+    let e = r.only_episode().await;
+    assert_eq!(e.kind, EpisodeKind::Outage);
+    assert!(matches!(
+        e.verdict.culprit,
+        Culprit::WifiConnection | Culprit::NotSure
+    ));
+    let (start, end) = (r.rel(e.started_at), r.rel(e.ended_at));
+    assert!((30_000..=36_500).contains(&start), "started at {start}");
+    assert!((210_000..=216_500).contains(&end), "ended at {end}");
+    assert!(discarded(&r.drain()).is_empty());
     r.stop().await;
 }
 

@@ -86,7 +86,12 @@ pub(crate) fn lines(input: &EpisodeInput<'_>, a: &Analysis<'_>, v: &Verdict) -> 
 
     if !input.cut_by_gap && last > began {
         let after = duration(last - began);
-        let text = if outage {
+        let text = if input.still_down {
+            format!(
+                "The connection was still down after {after}, \
+                 so recording paused until a network came back."
+            )
+        } else if outage {
             format!("Everything answered again after {after}.")
         } else {
             format!("Everything was back to normal after {after}.")

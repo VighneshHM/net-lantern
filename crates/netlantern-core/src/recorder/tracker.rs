@@ -162,6 +162,20 @@ impl EpisodeTracker {
         self.close(ended_at, true)
     }
 
+    /// Ends the open episode at its last pushed second although it has not
+    /// recovered (the runner stopped waiting for the network to come back).
+    /// What came before is no context for what comes after.
+    pub fn cut(&mut self) -> Vec<TrackerOutput> {
+        self.history.clear();
+        let Some(open) = &self.open else {
+            return vec![];
+        };
+        let ended_at = open.seconds.last().map_or(open.started_at, |s| s.at);
+        let out = self.close(ended_at, false);
+        self.history.clear();
+        out
+    }
+
     pub fn is_open(&self) -> bool {
         self.open.is_some()
     }
@@ -531,6 +545,28 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
         assert!(t.gap(100_000).is_empty());
+    }
+
+    #[test]
+    fn cut_ends_an_open_episode_where_it_stands_not_by_gap() {
+        let (mut t, out) = run(60, |s| s >= 20);
+        assert_eq!(out.len(), 1);
+        let out = t.cut();
+        assert!(!t.is_open());
+        match &out[..] {
+            [TrackerOutput::Ended {
+                started_at,
+                ended_at,
+                cut_by_gap,
+                seconds,
+            }] => {
+                assert_eq!((*started_at, *ended_at), (20_000, 59_000));
+                assert!(!cut_by_gap);
+                assert_eq!(seconds.last().unwrap().at, 59_000);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(t.cut().is_empty());
     }
 
     #[test]
