@@ -719,7 +719,9 @@ impl Inner {
         // 6. What the probes taught.
         if dns_due {
             st.last_dns = Some(now);
-            st.dns_next = false;
+            // A miss is checked again on the next tick, so a real DNS outage
+            // is told from one slow answer quickly.
+            st.dns_next = dns == Probe::NoAnswer;
         }
         if wifi_due {
             st.last_wifi = Some(now);

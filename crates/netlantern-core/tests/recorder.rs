@@ -21,8 +21,9 @@ use netlantern_core::{
     TokioClock,
 };
 use netlantern_platform::{
-    ArpEntry, HopReply, Interface, LinkEvent, MacAddr, NearbyNetwork, PingReply, Platform,
-    PlatformError, SimNetwork, TcpProbe, WifiConnection,
+    ArpEntry, HopReply, HttpResponse, Interface, LinkEvent, MacAddr, MdnsService, NearbyNetwork,
+    NetIo, NetbiosInfo, PingReply, Platform, PlatformError, SimNetwork, SsdpReply, TcpProbe,
+    WifiConnection,
 };
 use tokio::sync::broadcast;
 use tokio::time::Instant;
@@ -190,9 +191,78 @@ impl Platform for Net {
     }
 }
 
+/// The simulator's lookups, with DNS answers that can go missing, and a
+/// record of when the recorder asked.
+struct Lookups {
+    sim: Arc<SimNetwork>,
+    /// How many of the next DNS lookups get no answer in time.
+    dns_misses: AtomicUsize,
+    /// While true no DNS lookup is answered.
+    dns_down: AtomicBool,
+    /// When each DNS lookup was asked.
+    dns_at: Mutex<Vec<Instant>>,
+}
+
+#[async_trait]
+impl NetIo for Lookups {
+    async fn dns_resolve(
+        &self,
+        server: Ipv4Addr,
+        name: &str,
+    ) -> Result<Vec<Ipv4Addr>, PlatformError> {
+        self.dns_at.lock().unwrap().push(Instant::now());
+        let miss = self.dns_down.load(Ordering::SeqCst)
+            || self
+                .dns_misses
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok();
+        if miss {
+            // Slower than the probe timeout.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        self.sim.dns_resolve(server, name).await
+    }
+    async fn http_get(
+        &self,
+        url: &str,
+        follow_redirects: bool,
+    ) -> Result<HttpResponse, PlatformError> {
+        self.sim.http_get(url, follow_redirects).await
+    }
+    async fn reverse_dns(
+        &self,
+        server: Ipv4Addr,
+        ip: Ipv4Addr,
+    ) -> Result<Option<String>, PlatformError> {
+        self.sim.reverse_dns(server, ip).await
+    }
+    async fn mdns_browse(
+        &self,
+        local: Ipv4Addr,
+        window: Duration,
+    ) -> Result<Vec<MdnsService>, PlatformError> {
+        self.sim.mdns_browse(local, window).await
+    }
+    async fn ssdp_search(
+        &self,
+        local: Ipv4Addr,
+        window: Duration,
+    ) -> Result<Vec<SsdpReply>, PlatformError> {
+        self.sim.ssdp_search(local, window).await
+    }
+    async fn netbios_status(
+        &self,
+        ip: Ipv4Addr,
+        timeout: Duration,
+    ) -> Result<Option<NetbiosInfo>, PlatformError> {
+        self.sim.netbios_status(ip, timeout).await
+    }
+}
+
 struct Rig {
     sim: Arc<SimNetwork>,
     net: Arc<Net>,
+    lookups: Arc<Lookups>,
     clock: Arc<TokioClock>,
     /// The clock's reading when the scenario started.
     epoch: i64,
@@ -247,9 +317,15 @@ async fn rig_json(json: &str) -> Rig {
         clock.clone(),
         MonitorConfig::default(),
     ));
+    let lookups = Arc::new(Lookups {
+        sim: Arc::clone(&sim),
+        dns_misses: AtomicUsize::new(0),
+        dns_down: AtomicBool::new(false),
+        dns_at: Mutex::new(vec![]),
+    });
     let recorder = Recorder::new(
         net.clone(),
-        sim.clone(),
+        lookups.clone(),
         store.clone(),
         Arc::clone(&bus),
         Arc::clone(&monitor),
@@ -259,6 +335,7 @@ async fn rig_json(json: &str) -> Rig {
     Rig {
         sim,
         net,
+        lookups,
         clock,
         epoch,
         t0,
@@ -927,4 +1004,67 @@ async fn forget_clears_the_ring_route_and_last_second() {
     assert!(status.last.is_none());
     assert!(status.path.is_none());
     assert!(status.open_episode_started_at.is_none());
+}
+
+/// The gaps between the DNS lookups asked at or after `from_s` scenario
+/// seconds, in whole seconds.
+fn dns_gaps(r: &Rig, from_s: u64) -> Vec<u64> {
+    let from = r.t0 + Duration::from_secs(from_s);
+    let at: Vec<Instant> = r
+        .lookups
+        .dns_at
+        .lock()
+        .unwrap()
+        .iter()
+        .copied()
+        .filter(|t| *t >= from)
+        .collect();
+    at.windows(2)
+        .map(|w| (w[1] - w[0]).as_millis().div_ceil(1000) as u64)
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_slow_dns_answer_is_no_episode_and_is_checked_again_at_once() {
+    let mut r = rig("home").await;
+    r.start();
+    r.run_until(30).await;
+    r.lookups.dns_misses.store(1, Ordering::SeqCst);
+    r.run_until(90).await;
+    assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
+    assert_eq!(started_events(&r.drain()), 0);
+    // The first lookup from 30 s missed; the next follows on the next tick,
+    // then the normal 10 s cadence resumes.
+    let gaps = dns_gaps(&r, 30);
+    assert!(gaps.len() >= 4, "{gaps:?}");
+    assert!(gaps[0] <= 2, "{gaps:?}");
+    assert!(gaps[1..].iter().all(|g| *g >= 9), "{gaps:?}");
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_missed_dns_lookups_in_a_row_are_a_dns_episode() {
+    let r = rig("home").await;
+    r.start();
+    r.run_until(30).await;
+    r.lookups.dns_down.store(true, Ordering::SeqCst);
+    r.run_until(45).await;
+    // While it fails, DNS is checked every tick.
+    assert!(
+        dns_gaps(&r, 36).iter().all(|g| *g <= 2),
+        "{:?}",
+        dns_gaps(&r, 36)
+    );
+    r.lookups.dns_down.store(false, Ordering::SeqCst);
+    r.run_until(120).await;
+    let e = r.only_episode().await;
+    assert_eq!(e.kind, EpisodeKind::Outage);
+    assert_eq!(e.verdict.culprit, Culprit::Dns);
+    let (start, end) = (r.rel(e.started_at), r.rel(e.ended_at));
+    assert!((30_000..=42_000).contains(&start), "started at {start}");
+    assert!((45_000..=48_000).contains(&end), "ended at {end}");
+    // Back to the normal cadence once it answers.
+    let gaps = dns_gaps(&r, 60);
+    assert!(!gaps.is_empty() && gaps.iter().all(|g| *g >= 9), "{gaps:?}");
+    r.stop().await;
 }

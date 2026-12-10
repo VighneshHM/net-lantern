@@ -214,20 +214,27 @@ fn probe_state(
     }
 }
 
-/// DNS is checked every `dns_every`, so the latest check decides, and a single
-/// miss is enough.
+/// DNS is checked every `dns_every`, and again on the next tick after a miss
+/// (the runner sees to that). Like the pinged layers it fails only on
+/// `misses_to_fail` missed checks in a row: one slow answer (a cold cache, a
+/// busy resolver) is no outage.
 fn dns_state(window: &[Second], cfg: &RecorderConfig) -> LayerState {
     let n = ticks(cfg.dns_every * 2, cfg);
-    match window
+    let need = cfg.misses_to_fail.max(1) as usize;
+    let checks: Vec<Probe> = window
         .iter()
         .rev()
         .take(n)
         .map(|s| s.dns)
-        .find(|p| *p != Probe::NotProbed)
-    {
-        Some(Probe::NoAnswer) => LayerState::Failed,
-        Some(_) => LayerState::Ok,
-        None => LayerState::Unknown,
+        .filter(|p| *p != Probe::NotProbed)
+        .take(need)
+        .collect();
+    if checks.is_empty() {
+        LayerState::Unknown
+    } else if checks.len() == need && checks.iter().all(|p| *p == Probe::NoAnswer) {
+        LayerState::Failed
+    } else {
+        LayerState::Ok
     }
 }
 
@@ -464,12 +471,22 @@ mod tests {
     }
 
     #[test]
-    fn dns_fails_on_a_single_miss() {
+    fn dns_fails_on_two_misses_in_a_row_not_one() {
         let mut w: Vec<Second> = (0..12).map(sec).collect();
-        w[3].dns = Probe::Answered { rtt_ms: 30.0 };
+        w[1].dns = Probe::Answered { rtt_ms: 30.0 };
+        // One slow (missed) answer is no failure.
         w[11].dns = Probe::NoAnswer;
-        assert_eq!(state(&w, Layer::Dns), Some(LayerState::Failed));
-        w[11].dns = Probe::NotProbed;
         assert_eq!(state(&w, Layer::Dns), Some(LayerState::Ok));
+        // The next lookup, a tick later, misses too: failed.
+        w.push(sec(12));
+        w[12].dns = Probe::NoAnswer;
+        assert_eq!(state(&w, Layer::Dns), Some(LayerState::Failed));
+        assert_eq!(first_miss_at(&w, Layer::Dns), Some(11_000));
+        // An answer after the miss instead: fine.
+        w[12].dns = Probe::Answered { rtt_ms: 30.0 };
+        assert_eq!(state(&w, Layer::Dns), Some(LayerState::Ok));
+        // Nothing checked yet: unknown.
+        let w: Vec<Second> = (0..12).map(sec).collect();
+        assert_eq!(state(&w, Layer::Dns), Some(LayerState::Unknown));
     }
 }

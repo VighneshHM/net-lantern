@@ -415,14 +415,26 @@ mod tests {
         // Link down 100..=102: a 3 s blip is recorded as 3 s.
         let (_, out) = run_with(&cfg, 160, |s, x| link_down(s, x, &[100..103, 0..0]));
         assert_eq!(ended(&out), (100_000, 103_000));
-        // One failed DNS check at 100; the layer stays Failed until the next
-        // check is due, but the recovery is the next second.
-        let (_, out) = run_with(&cfg, 160, |s, x| {
-            if s == 100 {
-                x.dns = Probe::NoAnswer;
-            }
+        // DNS checks miss at 100 and 101 and answer at 102.
+        let (_, out) = run_with(&cfg, 160, |s, x| match s {
+            100 | 101 => x.dns = Probe::NoAnswer,
+            102 => x.dns = Probe::Answered { rtt_ms: 20.0 },
+            _ => {}
         });
-        assert_eq!(ended(&out), (100_000, 101_000));
+        assert_eq!(ended(&out), (100_000, 102_000));
+    }
+
+    #[test]
+    fn one_missed_dns_check_opens_no_episode() {
+        let cfg = RecorderConfig::default();
+        let (t, out) = run_with(&cfg, 160, |s, x| match s {
+            90 => x.dns = Probe::Answered { rtt_ms: 20.0 },
+            100 => x.dns = Probe::NoAnswer,
+            101 => x.dns = Probe::Answered { rtt_ms: 20.0 },
+            _ => {}
+        });
+        assert!(out.is_empty(), "{out:?}");
+        assert!(!t.is_open());
     }
 
     #[test]

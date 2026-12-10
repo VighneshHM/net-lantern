@@ -550,7 +550,7 @@ mod tests {
 
     #[test]
     fn dns_only_is_dns() {
-        let dns = format!("none ok {} miss {} ok", r("none", 9), r("none", 3));
+        let dns = format!("none ok {} miss miss {} ok", r("none", 9), r("none", 2));
         let s = secs(&[("dns", &dns)]);
         let (kind, v) = run(&s, false);
         assert_eq!(kind, EpisodeKind::Outage);
