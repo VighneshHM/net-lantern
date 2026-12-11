@@ -764,6 +764,25 @@ mod tests {
     }
 
     #[test]
+    fn a_rate_limited_isp_ping_while_the_internet_answered_does_not_date_an_isp_degradation() {
+        // The internet misses at 40 s and 43 s (degraded at 43, dated 40).
+        // The ISP hop drops one rate-limited ping at 38 s, while the internet
+        // answers, and another at 47 s. That first drop is no evidence, so
+        // the ISP's degradation must not be dated before the internet's.
+        let mut isp = vec!["ok"; 60];
+        isp[38] = "miss";
+        isp[47] = "miss";
+        let mut internet = vec!["ok"; 60];
+        internet[40] = "miss";
+        internet[43] = "miss";
+        let s = secs(&[("isp", &isp.join(" ")), ("internet", &internet.join(" "))]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Degradation);
+        assert_ne!(v.culprit, Culprit::Isp, "{v:?}");
+        assert_eq!(v.culprit, Culprit::WiderInternet);
+    }
+
+    #[test]
     fn weak_signal_degradation_is_wifi_without_sub_cause() {
         let link = format!("{} {} up", r("up", 5), r("weak", 13));
         let router = format!("{} {} ok", r("ok", 10), r("slow", 8));

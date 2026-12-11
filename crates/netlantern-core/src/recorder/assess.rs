@@ -282,10 +282,14 @@ pub(crate) fn first_degraded_at(
         Probe::Answered { rtt_ms } => *rtt_ms > slow_ms,
         Probe::NotProbed => false,
     };
+    // As in the tracker's raw faults: a hop past the router that misses or
+    // slows while the internet answers in time is no evidence (edge routers
+    // rate-limit ICMP to themselves), so it cannot date a degradation.
+    let hops_count = |s: &Second| !matches!(s.internet, Probe::Answered { rtt_ms } if rtt_ms <= cfg.internet_slow_ms);
     let troubled = |s: &Second| match layer {
         Layer::Router => bad(&s.router, cfg.router_slow_ms),
-        Layer::Upstream => s.upstream.iter().any(|p| bad(p, cfg.router_slow_ms)),
-        Layer::Isp => bad(&s.isp, cfg.isp_slow_ms),
+        Layer::Upstream => hops_count(s) && s.upstream.iter().any(|p| bad(p, cfg.router_slow_ms)),
+        Layer::Isp => hops_count(s) && bad(&s.isp, cfg.isp_slow_ms),
         Layer::Internet => bad(&s.internet, cfg.internet_slow_ms),
         Layer::Link | Layer::Dns => false,
     };
