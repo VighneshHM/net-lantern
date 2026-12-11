@@ -588,6 +588,33 @@ async fn sleep_mid_episode_cuts_it_and_marks_it_not_sure() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_sleep_that_starts_during_a_tick_still_cuts_the_episode() {
+    // The lab's sleep-mid-episode run (phase 494 ms): the PC went to sleep
+    // 6 ms into a tick, while that tick's probes were still out, so the tick
+    // ended after the wake.
+    let r = rig("recorder-sleep").await;
+    r.start();
+    // The router is down from 30 s; find the tick grid while it is.
+    r.run_until(40).await;
+    let last = r.rel(r.recorder.recent().last().expect("a second").at);
+    // 300 ms into the next tick the silent router's probe is still waiting.
+    r.run_until_ms((last + 1_300) as u64).await;
+    r.clock.jump(600_000);
+    r.run_until(120).await;
+
+    let mut all = r.episodes().await;
+    all.sort_by_key(|e| e.started_at);
+    let e = all.first().expect("the episode cut by the sleep");
+    assert_eq!(e.verdict.culprit, Culprit::NotSure, "{e:#?}");
+    assert!(e.verdict.missing.contains(&Missing::Asleep));
+    assert!(
+        e.ended_at - e.started_at < 60_000,
+        "no outage spans the sleep"
+    );
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn switching_networks_restarts_without_a_false_outage() {
     let mut r = rig("home").await;
     r.start();
