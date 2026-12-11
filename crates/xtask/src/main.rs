@@ -260,6 +260,118 @@ fn recorder_bench(args: &[String]) -> ! {
     std::process::exit(status.code().unwrap_or(1));
 }
 
+/// Totals read from `docs/lab/results.md`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Tally {
+    pub runs: usize,
+    pub correct: usize,
+    pub wrong_isp_side: usize,
+}
+
+const CULPRITS: &[&str] = &[
+    "wifi_connection",
+    "adapter",
+    "router",
+    "modem_or_upstream",
+    "isp",
+    "internet_beyond",
+    "wider_internet",
+    "dns",
+    "sign_in_page",
+    "not_sure",
+];
+
+/// Minimum for the accuracy target (spec 8, 8b).
+const TARGET_RUNS: usize = 30;
+const TARGET_PERCENT: usize = 90;
+
+fn check_culprit(cell: &str, what: &str) -> Result<(), String> {
+    if cell == "none" || CULPRITS.contains(&cell) {
+        Ok(())
+    } else {
+        Err(format!("{what} `{cell}` is not a culprit name or none"))
+    }
+}
+
+/// Read the first markdown table of the results file and count its runs.
+pub fn tally(text: &str) -> Result<Tally, String> {
+    let mut t = Tally {
+        runs: 0,
+        correct: 0,
+        wrong_isp_side: 0,
+    };
+    let mut in_table = false;
+    let mut data_rows_seen = 0;
+    for (i, line) in text.lines().enumerate() {
+        let n = i + 1;
+        let line = line.trim();
+        if !line.starts_with('|') {
+            if in_table {
+                break;
+            }
+            continue;
+        }
+        if !in_table {
+            in_table = true;
+            data_rows_seen = -2;
+        }
+        data_rows_seen += 1;
+        if data_rows_seen <= 0 {
+            continue; // the header and the separator
+        }
+        let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
+        if cells.len() != 8 {
+            return Err(format!("line {n}: expected 8 cells, found {}", cells.len()));
+        }
+        let (expected, actual) = (cells[4], cells[5]);
+        check_culprit(expected, "Expected").map_err(|e| format!("line {n}: {e}"))?;
+        check_culprit(actual, "Actual").map_err(|e| format!("line {n}: {e}"))?;
+        t.runs += 1;
+        if expected == actual {
+            t.correct += 1;
+        }
+        let isp_side = |c: &str| c == "isp" || c == "internet_beyond";
+        if isp_side(actual) && expected != actual {
+            t.wrong_isp_side += 1;
+        }
+    }
+    Ok(t)
+}
+
+pub fn tally_report(t: &Tally) -> String {
+    let percent = if t.runs == 0 {
+        0.0
+    } else {
+        100.0 * t.correct as f64 / t.runs as f64
+    };
+    let met = t.runs >= TARGET_RUNS
+        && t.correct * 100 >= TARGET_PERCENT * t.runs
+        && t.wrong_isp_side == 0;
+    let target = if met {
+        "met".to_string()
+    } else {
+        format!(
+            "not met (needs ≥ {TARGET_RUNS} runs, ≥ {TARGET_PERCENT}% correct, 0 wrong ISP-side)"
+        )
+    };
+    format!(
+        "Runs: {}\nCorrect: {} ({percent:.1}%)\nWrong ISP-side verdicts: {}\nTarget: {target}",
+        t.runs, t.correct, t.wrong_isp_side
+    )
+}
+
+fn lab_tally(args: &[String]) {
+    let path = args
+        .first()
+        .map_or_else(|| repo_root().join("docs/lab/results.md"), PathBuf::from);
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| fail(&format!("cannot read {}: {e}", path.display())));
+    match tally(&text) {
+        Ok(t) => println!("{}", tally_report(&t)),
+        Err(e) => fail(&e),
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
@@ -295,9 +407,10 @@ fn main() {
             }
         }
         [cmd, rest @ ..] if cmd == "recorder-bench" => recorder_bench(rest),
+        [cmd, rest @ ..] if cmd == "lab-tally" => lab_tally(rest),
         _ => {
             eprintln!(
-                "usage: cargo run -p xtask -- oui <path/to/oui.csv> | version | check-version <tag> | release-notes <version> | recorder-bench [args...]"
+                "usage: cargo run -p xtask -- oui <path/to/oui.csv> | version | check-version <tag> | release-notes <version> | recorder-bench [args...] | lab-tally [results.md]"
             );
             std::process::exit(2);
         }
@@ -458,5 +571,44 @@ mod tests {
     fn release_notes_of_an_unknown_version_is_none() {
         assert_eq!(release_notes("## 0.1.0\nA\n", "0.3.0"), None);
         assert_eq!(release_notes("## 0.1.0\n\n## 0.0.9\nA\n", "0.1.0"), None);
+    }
+
+    const TALLY_HEAD: &str = "# Results\n\n| Date | Build | Network | Case | Expected | Actual | Kind | Notes |\n|---|---|---|---|---|---|---|---|\n";
+
+    fn row(expected: &str, actual: &str) -> String {
+        format!("| 2026-12-12 | abc1234 | home | R1 | {expected} | {actual} | real | |\n")
+    }
+
+    #[test]
+    fn tallies_runs_and_wrong_isp_side() {
+        let text = format!(
+            "{TALLY_HEAD}{}{}{}",
+            row("router", "router"),
+            row("router", "isp"),
+            row("none", "none")
+        );
+        let t = tally(&text).unwrap();
+        assert_eq!((t.runs, t.correct, t.wrong_isp_side), (3, 2, 1));
+        assert!(tally_report(&t).contains("Target: not met"));
+    }
+
+    #[test]
+    fn a_malformed_row_names_its_line() {
+        let bad = format!("{TALLY_HEAD}{}", row("router", "modem"));
+        let e = tally(&bad).unwrap_err();
+        assert!(e.contains("line 5"), "{e}");
+        let short =
+            format!("{TALLY_HEAD}| 2026-12-12 | abc | home | R1 | router | router | real |\n");
+        let e = tally(&short).unwrap_err();
+        assert!(e.contains("line 5"), "{e}");
+    }
+
+    #[test]
+    fn an_empty_table_has_zero_runs() {
+        let t = tally(TALLY_HEAD).unwrap();
+        assert_eq!((t.runs, t.correct, t.wrong_isp_side), (0, 0, 0));
+        let report = tally_report(&t);
+        assert!(report.contains("Runs: 0"), "{report}");
+        assert!(report.contains("Target: not met"), "{report}");
     }
 }
