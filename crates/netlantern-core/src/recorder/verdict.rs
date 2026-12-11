@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use netlantern_platform::{DisconnectReason, LinkEvent};
 
-use super::assess::{assess, first_miss_at, Assessment};
+use super::assess::{assess, first_degraded_at, first_miss_at, Assessment};
 use super::config::{ms, RecorderConfig};
 use super::evidence::lines;
 use super::model::{
@@ -124,7 +124,10 @@ pub(crate) fn analyse<'a>(input: &EpisodeInput<'a>, cfg: &RecorderConfig) -> Ana
                         failed.entry(layer).or_insert(t);
                     }
                     LayerState::Degraded => {
-                        degraded.entry(layer).or_insert(a.at);
+                        // Backdated to the first slow or missed probe the
+                        // loss window counted.
+                        let t = first_degraded_at(window, layer, cfg).unwrap_or(a.at);
+                        degraded.entry(layer).or_insert(t);
                     }
                     _ => {}
                 }
@@ -746,6 +749,18 @@ mod tests {
         let (kind, v) = run(&s, true);
         assert_eq!(kind, EpisodeKind::Degradation);
         assert_eq!(v.culprit, Culprit::WiderInternet);
+    }
+
+    #[test]
+    fn a_degradation_is_dated_from_its_first_slow_probe() {
+        // The lab's internet-slow: the internet answers in 400 ms from 50 s
+        // to 90 s while the ISP hop stays fast.
+        let internet = format!("{} {} {}", r("ok", 50), r("slow", 40), r("ok", 12));
+        let s = secs(&[("isp", &r("ok", 102)), ("internet", &internet)]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Degradation);
+        assert_eq!(v.culprit, Culprit::WiderInternet);
+        assert_eq!(v.evidence[0].at, 50_000);
     }
 
     #[test]

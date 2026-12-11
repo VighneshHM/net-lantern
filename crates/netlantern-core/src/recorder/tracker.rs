@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use netlantern_platform::LinkEvent;
 
-use super::assess::{first_miss_at, Assessment};
+use super::assess::{first_degraded_at, first_miss_at, Assessment};
 use super::config::{ms, RecorderConfig};
 use super::model::{Layer, LayerState, Probe, Second};
 
@@ -57,6 +57,7 @@ pub struct EpisodeTracker {
     settle_ms: i64,
     long_ms: i64,
     slow_ms: [f64; 3],
+    cfg: RecorderConfig,
     /// Recent seconds from before the episode, for context and backdating.
     history: VecDeque<Second>,
     open: Option<Open>,
@@ -105,6 +106,7 @@ impl EpisodeTracker {
             settle_ms: ms(cfg.settle),
             long_ms: ms(cfg.long_episode),
             slow_ms: [cfg.router_slow_ms, cfg.isp_slow_ms, cfg.internet_slow_ms],
+            cfg: cfg.clone(),
             history: VecDeque::new(),
             open: None,
         }
@@ -203,12 +205,17 @@ impl EpisodeTracker {
             return vec![];
         }
         let window = self.history.make_contiguous();
+        // Backdated to the first missed probe of a failure, or the first
+        // slow or missed probe of a degradation.
         let started_at = assessment
             .faults()
-            .filter(|(_, st)| *st == LayerState::Failed)
-            .filter_map(|(layer, _)| first_miss_at(window, layer))
+            .filter_map(|(layer, st)| match st {
+                LayerState::Failed => first_miss_at(window, layer),
+                _ => first_degraded_at(window, layer, &self.cfg),
+            })
             .min()
-            .unwrap_or(at);
+            .unwrap_or(at)
+            .min(at);
         let seconds: Vec<Second> = self
             .history
             .iter()
@@ -503,6 +510,33 @@ mod tests {
             TrackerOutput::Ended { ended_at, .. } => assert_eq!(*ended_at, 110_000),
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_degradation_starts_at_its_first_slow_or_missed_probe() {
+        let cfg = RecorderConfig::default();
+        let started = |out: &[TrackerOutput]| match out.first() {
+            Some(TrackerOutput::Started { at }) => *at,
+            other => panic!("unexpected {other:?}"),
+        };
+        // The lab's router-slow: the router answers in 300 ms from 50 s. The
+        // fifth slow second (54 s) makes it degraded; the trouble began at
+        // the first.
+        let (_, out) = run_with(&cfg, 130, |s, x| {
+            if (50..90).contains(&s) {
+                x.router = Probe::Answered { rtt_ms: 300.0 };
+            }
+        });
+        assert_eq!(started(&out), 50_000);
+        // The lab's internet-lossy: the internet misses one second in three
+        // from 50 s. The second miss (53 s) makes it degraded; the first
+        // missed probe was at 50 s.
+        let (_, out) = run_with(&cfg, 160, |s, x| {
+            if (50..110).contains(&s) && (s - 50) % 3 == 0 {
+                x.internet = Probe::NoAnswer;
+            }
+        });
+        assert_eq!(started(&out), 50_000);
     }
 
     #[test]
