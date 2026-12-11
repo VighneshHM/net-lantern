@@ -195,8 +195,8 @@ fn decide(input: &EpisodeInput<'_>, a: &Analysis<'_>) -> Verdict {
     }
     // The lowest layer that failed at or before the moment the layers above
     // it failed, within the tolerance. A lower layer that failed later (the
-    // router going down during an ISP outage, say) is a second fault, not
-    // the cause. The top layer always qualifies.
+    // router going down during an ISP outage, say) is most likely a second
+    // fault, not the cause. The top layer always qualifies.
     let culprit = a.times.iter().find(|(layer, t)| {
         let higher = a.times.range(**layer..).skip(1).map(|(_, h)| *h).min();
         higher.is_none_or(|h| **t <= h + a.tolerance_ms)
@@ -207,6 +207,13 @@ fn decide(input: &EpisodeInput<'_>, a: &Analysis<'_>) -> Verdict {
     };
 
     let mut v = verdict(Culprit::NotSure, Confidence::High, vec![]);
+    // But a lower layer failing later could also be the same fault seen late
+    // (a router whose LAN side stops answering after its WAN side died, or a
+    // Wi-Fi disconnect reported after pings stopped): the call is less sure.
+    if a.times.keys().any(|l| *l < lowest) {
+        v.confidence = Confidence::Medium;
+        v.missing.push(Missing::MixedEvidence);
+    }
     match lowest {
         Layer::Link => link_culprit(a, t, &mut v),
         // A roam that lost traffic is the Wi-Fi connection (spec 5.1), though
@@ -609,7 +616,7 @@ mod tests {
     fn a_lower_layer_failing_long_after_a_higher_one_is_not_the_culprit() {
         // The internet fails at 10 s; the router only at 20 s, while the
         // internet is still down. The router failed after the layers above
-        // it, so the internet's failure is the one to name.
+        // it, so the internet's failure is the one to name, as mixed evidence.
         let s = secs(&[
             ("internet", &format!("{} {} ok", r("ok", 10), r("miss", 15))),
             ("router", &format!("{} {} ok", r("ok", 20), r("miss", 5))),
@@ -617,7 +624,8 @@ mod tests {
         let (kind, v) = run(&s, false);
         assert_eq!(kind, EpisodeKind::Outage);
         assert_eq!(v.culprit, Culprit::InternetBeyond);
-        assert!(v.missing.is_empty(), "{:?}", v.missing);
+        assert_eq!(v.confidence, Confidence::Medium);
+        assert_eq!(v.missing, vec![Missing::MixedEvidence]);
     }
 
     #[test]
@@ -656,8 +664,38 @@ mod tests {
         let (kind, v) = run(&s, true);
         assert_eq!(kind, EpisodeKind::Outage);
         assert_eq!(v.culprit, Culprit::Isp);
-        assert_eq!(v.confidence, Confidence::High);
+        // The router failing later keeps the ISP the culprit, less surely.
+        assert_eq!(v.confidence, Confidence::Medium);
+        assert_eq!(v.missing, vec![Missing::MixedEvidence]);
         assert_eq!(v.evidence[0].at, 50_000);
+        never_your_pc(&v);
+    }
+
+    #[test]
+    fn the_router_lan_side_dying_after_its_wan_side_is_isp_with_mixed_evidence() {
+        // The lab's router-wan-then-lan: the router's WAN side dies at 50 s
+        // (the ISP hop and the internet stop answering), and its LAN side
+        // stops answering ping at 53 s, past the tolerance. The ISP is named,
+        // but the router failing too makes it a medium-confidence call.
+        let wan = format!("{} {} {}", r("ok", 50), r("miss", 30), r("ok", 5));
+        let lan = format!("{} {} {}", r("ok", 53), r("miss", 27), r("ok", 5));
+        let s = secs(&[("router", &lan), ("isp", &wan), ("internet", &wan)]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::Isp);
+        assert_eq!(v.confidence, Confidence::Medium);
+        assert_eq!(v.missing, vec![Missing::MixedEvidence]);
+        assert_eq!(v.evidence[0].at, 50_000);
+        let later = v
+            .evidence
+            .iter()
+            .find(|e| e.layer == Some(Layer::Router) && e.at == 53_000)
+            .expect("a line for the router failing later");
+        assert_eq!(
+            later.text,
+            "The router also failed later, so which one failed first is less certain."
+        );
+        never_your_pc(&v);
     }
 
     #[test]
@@ -681,7 +719,29 @@ mod tests {
         let (kind, v) = run(&s, true);
         assert_eq!(kind, EpisodeKind::Outage);
         assert_eq!(v.culprit, Culprit::Router);
+        // The Wi-Fi drop came later: still the router, less surely.
+        assert_eq!(v.confidence, Confidence::Medium);
+        assert_eq!(v.missing, vec![Missing::MixedEvidence]);
         assert_eq!(v.evidence[0].at, 50_000);
+        assert!(texts(&v).contains(
+            &"The Wi-Fi connection also failed later, so which one failed first is less certain."
+                .to_string()
+        ));
+        never_your_pc(&v);
+    }
+
+    #[test]
+    fn a_clean_single_layer_failure_has_no_mixed_evidence() {
+        // The router, and everything past it, stops answering at 50 s;
+        // nothing lower fails at any point.
+        let down = format!("{} {} {}", r("ok", 50), r("miss", 20), r("ok", 5));
+        let s = secs(&[("router", &down), ("isp", &down), ("internet", &down)]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::Router);
+        assert_eq!(v.confidence, Confidence::High);
+        assert!(!v.missing.contains(&Missing::MixedEvidence), "{v:?}");
+        assert!(v.missing.is_empty());
     }
 
     #[test]

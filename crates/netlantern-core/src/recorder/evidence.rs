@@ -97,6 +97,12 @@ pub(crate) fn lines(input: &EpisodeInput<'_>, a: &Analysis<'_>, v: &Verdict) -> 
             for below in below_lines(l, a, v, began) {
                 push(began, below.0, below.1);
             }
+            if v.missing.contains(&Missing::MixedEvidence) {
+                // The lowest layer that failed (or degraded) after the culprit.
+                if let Some((&later, &at)) = a.times.iter().find(|(x, _)| **x < l) {
+                    push(at, Some(later), later_line(later, outage, a, at));
+                }
+            }
         }
     }
 
@@ -168,6 +174,27 @@ fn first_line(
             "Name lookups (DNS) became slow.",
         ),
         Culprit::SignInPage | Culprit::NotSure => String::new(),
+    }
+}
+
+/// A layer below the culprit that failed (or degraded) only later, which
+/// makes the order of failures, and so the verdict, less certain.
+fn later_line(layer: Layer, outage: bool, a: &Analysis<'_>, at: i64) -> String {
+    let name = match layer {
+        Layer::Link => match a.second_at(at).map(|s| s.link.kind) {
+            Some(LinkKind::Ethernet) => "This PC's network connection",
+            _ => "The Wi-Fi connection",
+        },
+        Layer::Router => "The router",
+        Layer::Upstream => "A device between your router and the ISP",
+        Layer::Isp => "The ISP's first hop",
+        Layer::Internet => "Sites on the internet",
+        Layer::Dns => "Name lookups (DNS)",
+    };
+    if outage {
+        format!("{name} also failed later, so which one failed first is less certain.")
+    } else {
+        format!("{name} also had trouble later, so which one started first is less certain.")
     }
 }
 
