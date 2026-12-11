@@ -15,8 +15,8 @@ use super::model::{Layer, LayerState, Probe, Second};
 /// layer, a disconnect or link-down, a disconnected link, or a probe slower
 /// than the layer's threshold). It does not depend on the loss window that
 /// keeps a layer Degraded afterwards. The episode itself only closes after the
-/// settle time of clean assessment, so this output arrives later than
-/// `ended_at`. For a gap cut, `ended_at` is the last pushed second; `gap`
+/// settle time (of clean assessment, or of no raw fault with no layer
+/// failed), so this output arrives later than `ended_at`. For a gap cut, `ended_at` is the last pushed second; `gap`
 /// ignores its argument.
 ///
 /// `Ended.seconds` runs from the context before the start to `ended_at`; the
@@ -142,13 +142,19 @@ impl EpisodeTracker {
             open.seconds.drain(head..head + drop);
         }
 
-        match open.good_since {
-            Some(good) if at - good >= self.settle_ms => {
-                let ended_at = open.recovery_at.unwrap_or(good);
-                self.close(ended_at, false)
-            }
-            _ => vec![],
+        // Settled once every layer has been assessed fine for the settle
+        // time, or once every probe has passed for it with no layer failed:
+        // a layer the loss window still holds degraded with no raw fault
+        // left is only counting the episode's own misses again.
+        let settled = |since: Option<i64>| since.is_some_and(|t| at - t >= self.settle_ms);
+        let failed = assessment
+            .faults()
+            .any(|(_, state)| state == LayerState::Failed);
+        if settled(open.good_since) || (!failed && settled(open.recovery_at)) {
+            let ended_at = open.recovery_at.or(open.good_since).unwrap_or(at);
+            return self.close(ended_at, false);
         }
+        vec![]
     }
 
     /// The runner saw a clock gap (sleep, hibernate): any open episode ends
@@ -311,8 +317,9 @@ mod tests {
     #[test]
     fn episode_opens_at_the_first_failure_and_closes_after_10_good_seconds() {
         // Router down for seconds 200..=204, recovering at 205. The loss rule
-        // keeps the layer degraded until 213, so the episode closes at 223,
-        // but ended_at is the real recovery.
+        // keeps the layer degraded until 213, but that only counts the same
+        // misses again: the episode closes 10 s after the real recovery, at
+        // 215, and ended_at is that recovery.
         let (t, out) = run(240, |s| (200..205).contains(&s));
         assert!(!t.is_open());
         assert_eq!(out.len(), 2);
@@ -338,11 +345,12 @@ mod tests {
 
     #[test]
     fn it_stays_open_until_10_good_seconds_have_passed() {
-        // Good from 213 on: still open after 222, closed at 223.
-        let (t, out) = run(223, |s| (200..205).contains(&s));
+        // Every probe answers from 205 on: still open after 214, closed at
+        // 215.
+        let (t, out) = run(215, |s| (200..205).contains(&s));
         assert!(t.is_open());
         assert_eq!(out.len(), 1);
-        let (t, out) = run(224, |s| (200..205).contains(&s));
+        let (t, out) = run(216, |s| (200..205).contains(&s));
         assert!(!t.is_open());
         assert_eq!(out.len(), 2);
     }
@@ -413,6 +421,38 @@ mod tests {
         let (t, out) = run_with(&cfg, 90, |s, x| link_down(s, x, &[20..23, 35..38]));
         assert!(!t.is_open());
         assert_eq!(counts(&out), (2, 2));
+    }
+
+    #[test]
+    fn router_drops_17_s_apart_are_one_episode_each() {
+        // The lab's router-flapping: the router misses 50-52, 70-72, 90-92
+        // and 110-112. Every probe answers for 17 s between the drops, longer
+        // than the settle time, although the loss window still counts each
+        // drop's own misses for 10 s after it.
+        let drops = [50..53, 70..73, 90..93, 110..113];
+        let (t, out) = run(160, |s| drops.iter().any(|r| r.contains(&s)));
+        assert!(!t.is_open());
+        assert_eq!(counts(&out), (4, 4));
+        let spans: Vec<(i64, i64)> = out
+            .iter()
+            .filter_map(|o| match o {
+                TrackerOutput::Ended {
+                    started_at,
+                    ended_at,
+                    ..
+                } => Some((*started_at, *ended_at)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            spans,
+            vec![
+                (50_000, 53_000),
+                (70_000, 73_000),
+                (90_000, 93_000),
+                (110_000, 113_000)
+            ]
+        );
     }
 
     #[test]
