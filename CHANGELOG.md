@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A flight recorder, still without a screen, checks the link, router and internet every second, groups failures into episodes and records which layer failed first. It contacts only the addresses diagnosis already uses and the hops on the route to 1.1.1.1; nothing is uploaded.
+
 ## 0.1.0
 
 - Quick scan and deep scan find every device on your home network, with its address, maker and open services.

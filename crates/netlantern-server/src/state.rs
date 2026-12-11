@@ -5,12 +5,14 @@ use std::sync::Arc;
 
 use netlantern_core::{
     Clock, CongestionConfig, DiagnoseConfig, DiagnoseManager, EventBus, Monitor, MonitorConfig,
-    NoopNotifier, Notifier, ScanConfig, ScanManager, Store, SystemClock, Updates, WifiService,
+    NoopNotifier, Notifier, Recorder, RecorderConfig, ScanConfig, ScanManager, Store, SystemClock,
+    Updates, WifiService,
 };
 use netlantern_platform::{NetIo, Platform};
 use serde::Serialize;
 
 use crate::auth::Auth;
+use crate::extension::Extension;
 use crate::guard::AccessPolicy;
 use crate::phone::PhoneAccess;
 use crate::refusals::RefusalLog;
@@ -26,6 +28,8 @@ pub struct MonitorParts {
     pub config: MonitorConfig,
     pub notifier: Arc<dyn Notifier>,
     pub clock: Arc<dyn Clock>,
+    /// The flight recorder's config (it shares the monitor's clock).
+    pub recorder: RecorderConfig,
 }
 
 impl Default for MonitorParts {
@@ -34,6 +38,7 @@ impl Default for MonitorParts {
             config: MonitorConfig::default(),
             notifier: Arc::new(NoopNotifier),
             clock: Arc::new(SystemClock),
+            recorder: RecorderConfig::default(),
         }
     }
 }
@@ -98,6 +103,8 @@ pub struct AppState {
     pub diagnose: Arc<DiagnoseManager>,
     /// Built but not started: the host calls `monitor.start()`.
     pub monitor: Arc<Monitor>,
+    /// Built but not started: the host calls `recorder.start()`.
+    pub recorder: Arc<Recorder>,
     /// The monitor's clock, for "now" in range queries and acknowledgements.
     pub clock: Arc<dyn Clock>,
     /// The most checks a starred device may have.
@@ -119,6 +126,9 @@ pub struct AppState {
     /// Held for the whole of "Delete all data", so two at once run one
     /// after the other (the second finds an empty store).
     pub reset: Arc<tokio::sync::RwLock<()>>,
+    /// The private build's add-ons; empty in every public binary. The host
+    /// sets it before the router is built.
+    pub extensions: Vec<Arc<dyn Extension>>,
 }
 
 impl AppState {
@@ -181,6 +191,7 @@ impl AppState {
             HostInfo::default().version,
         );
         let max_checks = monitor.config.max_checks;
+        let monitor_recorder = monitor.recorder;
         let clock = Arc::clone(&monitor.clock);
         let monitor = Arc::new(Monitor::new(
             Arc::clone(&platform),
@@ -192,6 +203,15 @@ impl AppState {
             Arc::clone(&clock),
             monitor.config,
         ));
+        let recorder = Recorder::new(
+            Arc::clone(&platform),
+            Arc::clone(&netio),
+            store.clone(),
+            Arc::clone(&bus),
+            Arc::clone(&monitor),
+            Arc::clone(&clock),
+            monitor_recorder,
+        );
         Self {
             platform,
             netio,
@@ -201,6 +221,7 @@ impl AppState {
             wifi,
             diagnose,
             monitor,
+            recorder,
             clock,
             max_checks,
             auth: Arc::new(Auth::new()),
@@ -211,6 +232,7 @@ impl AppState {
             logs: None,
             updates,
             reset: Arc::default(),
+            extensions: Vec::new(),
         }
     }
 }

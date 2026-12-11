@@ -21,6 +21,9 @@ const TABLES: &[&str] = &[
     "monitor_sessions",
     "samples",
     "samples_rollup",
+    // Flight recorder history.
+    "recorder_episodes",
+    "recorder_aggregates",
     // Scans and devices, then the settings (global ones included: the
     // update question is asked again), then the networks they belong to.
     "scans",

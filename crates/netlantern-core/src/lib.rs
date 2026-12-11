@@ -7,6 +7,7 @@ mod events;
 pub mod identify;
 mod model;
 pub mod monitor;
+pub mod recorder;
 mod scan;
 mod store;
 mod targets;
@@ -39,8 +40,17 @@ pub use monitor::{
     Retention, Rule, RuleSettings, Sample, SessionId, SessionSpan, Severity, SystemClock, Target,
     TickResult, TimelineEvent, TimelineKind, TokioClock,
 };
+// `Layer` and `Verdict` also exist in `diagnose`; the recorder's are at
+// `recorder::Layer` and `recorder::Verdict`.
+pub use recorder::{
+    assess, Assessment, Confidence, Culprit, Episode, EpisodeId, EpisodeKind, EpisodeTracker,
+    Evidence, LayerState, LinkKind, LinkSnapshot, Missing, Probe, Recorder, RecorderConfig,
+    RecorderRetention, RecorderState, RecorderStatus, Second, SubCause, TrackerOutput,
+};
 pub use scan::{ReplacedRouter, ScanConfig, ScanManager, StartOutcome};
-pub use store::{Db, DevicePatch, PresenceSighting, Store, StoreError, PHONE_ACCESS_KEY};
+pub use store::{
+    Aggregate, Db, DevicePatch, PresenceSighting, Store, StoreError, PHONE_ACCESS_KEY,
+};
 pub use targets::{scan_targets, MAX_SWEEP_PREFIX};
 pub use updates::{UpdateStatus, Updates, RELEASES_API, RELEASES_PAGE_PREFIX, UPDATE_CHECK_KEY};
 pub use wifi::{

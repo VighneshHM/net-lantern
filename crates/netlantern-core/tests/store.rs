@@ -671,7 +671,7 @@ async fn a_v1_database_upgrades_to_v2_with_a_backup() {
         .unwrap();
     }
     let db = Db::open(&p).unwrap();
-    assert_eq!(count(&db, "PRAGMA user_version").await, 3);
+    assert_eq!(count(&db, "PRAGMA user_version").await, 4);
     assert!(dir.path().join("v1.db.bak").exists());
     assert_eq!(
         count(
@@ -1473,6 +1473,8 @@ async fn v2_database_upgrades_to_v3() {
         let c = rusqlite::Connection::open(&p).unwrap();
         c.execute_batch(
             "ALTER TABLE devices DROP COLUMN deep_scanned_at;
+             DROP TABLE recorder_episodes;
+             DROP TABLE recorder_aggregates;
              INSERT INTO networks(id, gateway_mac, subnet, first_seen, last_seen) VALUES(1, 'aa', '10.0.0.0/24', 1, 1);
              INSERT INTO devices(id, network_id, last_ip, first_seen, last_seen) VALUES(7, 1, '10.0.0.7', 1, 1);
              PRAGMA user_version = 2;",
@@ -1480,7 +1482,7 @@ async fn v2_database_upgrades_to_v3() {
         .unwrap();
     }
     let db = Db::open(&p).unwrap();
-    assert_eq!(count(&db, "PRAGMA user_version").await, 3);
+    assert_eq!(count(&db, "PRAGMA user_version").await, 4);
     assert!(dir.path().join("v2.db.bak").exists());
     let store = Store::new(db);
     let d = store
@@ -1551,7 +1553,9 @@ async fn fill_every_table(db: &Db) {
              INSERT INTO checks VALUES(1, 0, 'tcp', '{\"port\":80}', 1);
              INSERT INTO incidents VALUES(1, 1, 1, 1, NULL);
              INSERT INTO alerts VALUES(1, 1, 1, 'starred_offline', 'device:1', 'warning', 't', 'd', 0, 'open', 1, NULL, NULL);
-             INSERT INTO incident_events VALUES(1, 1, 1, 'opened', 'x');",
+             INSERT INTO incident_events VALUES(1, 1, 1, 'opened', 'x');
+             INSERT INTO recorder_episodes VALUES(1, 1, 1, 2, 'outage', 'router', 'high', '{}', x'5b5d');
+             INSERT INTO recorder_aggregates VALUES(1, 'router', 0, 1.0, 2.0, 3.0, 10, 0);",
         )
     })
     .await
@@ -1632,6 +1636,8 @@ async fn upgraded_with_a_backup(dir: &std::path::Path) -> (std::path::PathBuf, D
         let c = rusqlite::Connection::open(&p).unwrap();
         c.execute_batch(
             "ALTER TABLE devices DROP COLUMN deep_scanned_at;
+             DROP TABLE recorder_episodes;
+             DROP TABLE recorder_aggregates;
              INSERT INTO networks(id, gateway_mac, subnet, first_seen, last_seen) VALUES(1, 'aa', '10.0.0.0/24', 1, 1);
              INSERT INTO devices(id, network_id, last_ip, hostname, first_seen, last_seen) VALUES(7, 1, '10.0.0.7', 'secret-laptop', 1, 1);
              PRAGMA user_version = 2;",

@@ -7,6 +7,7 @@ use tokio::sync::broadcast;
 use crate::diagnose::{DiagnosisId, LayerResult, RunState, Verdict};
 use crate::model::{Device, DeviceId, NetworkId, ScanId, ScanStage, ScanState, API_VERSION};
 use crate::monitor::{Alert, MonitorState, MonitorTick};
+use crate::recorder::Episode;
 
 /// A sequenced message streamed to subscribers.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -91,6 +92,18 @@ pub enum EventKind {
     /// nothing: a signed-in client reloads everything it shows.
     #[serde(rename = "data.reset")]
     DataReset {},
+    /// The flight recorder opened an episode that started at `at` (Unix ms).
+    #[serde(rename = "recorder.episode_started")]
+    RecorderEpisodeStarted { at: i64 },
+    /// The flight recorder closed, judged and stored an episode.
+    /// `episode.id` is `None` when storing it failed.
+    #[serde(rename = "recorder.episode_ended")]
+    RecorderEpisodeEnded { episode: Episode },
+    /// The flight recorder dropped the open episode that started at
+    /// `started_at` without storing it (the network changed or the recorder
+    /// stopped).
+    #[serde(rename = "recorder.episode_discarded")]
+    RecorderEpisodeDiscarded { started_at: i64 },
 }
 
 /// Fan-out bus that stamps every event with a gap-free sequence number.
@@ -244,6 +257,48 @@ mod tests {
         assert_eq!(v["data"]["run_id"], 2);
         assert_eq!(v["data"]["step"]["layer"], "dns");
         assert_eq!(v["data"]["step"]["status"], "skipped");
+    }
+
+    #[test]
+    fn recorder_event_json_shapes() {
+        use crate::recorder::{Confidence, Culprit, Episode, EpisodeId, EpisodeKind, Verdict};
+        let bus = EventBus::new(16);
+        let v =
+            serde_json::to_value(bus.publish(EventKind::RecorderEpisodeStarted { at: 5 })).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"seq":1,"api_version":1,"type":"recorder.episode_started",
+                "data":{"at":5}})
+        );
+        let episode = Episode {
+            id: Some(EpisodeId(2)),
+            network_id: Some(NetworkId(3)),
+            started_at: 5,
+            ended_at: 9,
+            kind: EpisodeKind::Outage,
+            verdict: Verdict {
+                culprit: Culprit::Router,
+                sub_cause: None,
+                confidence: Confidence::High,
+                missing: vec![],
+                evidence: vec![],
+            },
+        };
+        let event = bus.publish(EventKind::RecorderEpisodeEnded { episode });
+        let v = serde_json::to_value(&event).unwrap();
+        assert_eq!(v["type"], "recorder.episode_ended");
+        assert_eq!(v["data"]["episode"]["id"], 2);
+        assert_eq!(v["data"]["episode"]["verdict"]["culprit"], "router");
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), event);
+        let v = serde_json::to_value(
+            bus.publish(EventKind::RecorderEpisodeDiscarded { started_at: 7 }),
+        )
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"seq":3,"api_version":1,"type":"recorder.episode_discarded",
+                "data":{"started_at":7}})
+        );
     }
 
     #[test]

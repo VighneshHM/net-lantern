@@ -11,13 +11,14 @@ use std::sync::Arc;
 #[cfg(windows)]
 use crate::instance::{self, Instance};
 use netlantern_core::{
-    Db, DiagnoseConfig, EndReason, MonitorConfig, Notifier, ScanConfig, Store, SystemClock,
+    Db, DiagnoseConfig, EndReason, MonitorConfig, Notifier, RecorderConfig, ScanConfig, Store,
+    SystemClock,
 };
 use netlantern_platform::{NetIo, Platform, SimNetwork};
 use netlantern_server::{
-    bind, router, run, AccessPolicy, AppState, Auth, Autostart, HostInfo, HostKind, LanBinder,
-    LogTaps, LoopbackLanBinder, MonitorParts, PhoneAccess, RealLanBinder, ServeError,
-    DEFAULT_PORTS,
+    bind, largest_recorder_retention, router_with, run, AccessPolicy, AppState, Auth, Autostart,
+    Extension, HostInfo, HostKind, LanBinder, LogTaps, LoopbackLanBinder, MonitorParts,
+    PhoneAccess, RealLanBinder, ServeError, DEFAULT_PORTS,
 };
 use tokio::net::TcpListener;
 
@@ -60,6 +61,8 @@ pub struct HostOptions {
     pub on_open: Arc<dyn Fn(String) + Send + Sync>,
     /// [`instance::pipe_name`] in production; unused off Windows.
     pub pipe_name: String,
+    /// Add-ons from the private build; empty in every public binary.
+    pub extensions: Vec<Arc<dyn Extension>>,
 }
 
 /// The outcome of [`Host::start`]. Returned once per run, so the size of the
@@ -136,14 +139,24 @@ impl Host {
         })?;
         tracing::info!(port, "serving on 127.0.0.1");
 
-        let (demo, config) = match &opts.backend {
+        let (demo, config, recorder) = match &opts.backend {
             Backend::Demo {
                 time_scale: Some(factor),
                 ..
-            } => (true, MonitorConfig::default().scaled(*factor)),
-            Backend::Demo { .. } => (true, MonitorConfig::default()),
-            Backend::Real { .. } | Backend::Memory => (false, MonitorConfig::default()),
+            } => (
+                true,
+                MonitorConfig::default().scaled(*factor),
+                RecorderConfig::default().scaled(*factor),
+            ),
+            Backend::Demo { .. } => (true, MonitorConfig::default(), RecorderConfig::default()),
+            Backend::Real { .. } | Backend::Memory => {
+                (false, MonitorConfig::default(), RecorderConfig::default())
+            }
         };
+        // Before the state is built, so the recorder is made with the right
+        // retention.
+        let mut recorder = recorder;
+        recorder.retention = largest_recorder_retention(&opts.extensions);
         let mut state = AppState::with_monitor(
             platform,
             netio,
@@ -154,6 +167,7 @@ impl Host {
                 config,
                 notifier: opts.notifier,
                 clock: Arc::new(SystemClock),
+                recorder,
             },
             AccessPolicy::for_port(port, &opts.dev_origins),
         );
@@ -163,9 +177,10 @@ impl Host {
             autostart: opts.autostart,
         };
         state.logs = opts.logs;
+        state.extensions = opts.extensions;
         let phone = phone_access(&state, port, demo);
         state.phone = Some(Arc::clone(&phone));
-        phone.attach_router(router(state.clone()));
+        phone.attach_router(router_with(state.clone(), &state.extensions));
 
         #[cfg(windows)]
         let pipe = pipe.map(|server| {
@@ -181,7 +196,11 @@ impl Host {
         let _ = (opts.on_open, opts.pipe_name);
 
         state.monitor.start();
+        state.recorder.start();
         state.updates.start();
+        for extension in &state.extensions {
+            extension.start(&state);
+        }
         Ok(Started::Running(Self {
             state,
             port,
@@ -205,9 +224,10 @@ impl Host {
         &self.state
     }
 
-    /// Serves until `signal` completes, then stops the update check, phone access, the monitor
-    /// (the session ends as `quit`) and the server, in that order, and lets go
-    /// of the pipe so a later start can claim it.
+    /// Serves until `signal` completes, then stops the update check, phone
+    /// access, the extensions (last started first), the recorder, the monitor (the session ends as `quit`) and the
+    /// server, in that order, and lets go of the pipe so a later start can
+    /// claim it.
     pub async fn serve_until(
         self,
         signal: impl Future<Output = ()> + Send + 'static,
@@ -221,6 +241,8 @@ impl Host {
             ..
         } = self;
         let monitor = Arc::clone(&state.monitor);
+        let recorder = Arc::clone(&state.recorder);
+        let extensions = state.extensions.clone();
         let updates = Arc::clone(&state.updates);
         // The listener is bound, so the server is up as soon as `run` polls it.
         tokio::spawn({
@@ -230,11 +252,15 @@ impl Host {
         let shutdown = {
             let phone = Arc::clone(&phone);
             let monitor = Arc::clone(&monitor);
+            let recorder = Arc::clone(&recorder);
             let updates = Arc::clone(&updates);
+            let extensions = extensions.clone();
             async move {
                 signal.await;
                 updates.stop();
                 phone.stop().await;
+                stop_extensions(&extensions).await;
+                recorder.stop().await;
                 monitor.stop(EndReason::Quit).await;
             }
         };
@@ -243,6 +269,8 @@ impl Host {
         // failed before the signal.
         updates.stop();
         phone.stop().await;
+        stop_extensions(&extensions).await;
+        recorder.stop().await;
         monitor.stop(EndReason::Quit).await;
         #[cfg(windows)]
         if let Some(task) = pipe {
@@ -254,6 +282,13 @@ impl Host {
             tracing::info!("stopped");
         }
         result
+    }
+}
+
+/// Stops extensions in the reverse of the order they started in.
+async fn stop_extensions(extensions: &[Arc<dyn Extension>]) {
+    for extension in extensions.iter().rev() {
+        extension.stop().await;
     }
 }
 

@@ -424,6 +424,7 @@ fn start(
         }),
         on_open,
         pipe_name: pipe_name(),
+        extensions: vec![],
     };
 
     let (outcome, server) = start_server(opts, handle.clone(), Arc::clone(&notifier));

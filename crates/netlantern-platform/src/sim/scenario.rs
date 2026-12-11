@@ -5,8 +5,8 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use crate::{
-    FirewallRuleState, InterfaceKind, MacAddr, NearbyNetwork, NetbiosInfo, NetworkCategory,
-    WifiConnection,
+    DisconnectReason, FirewallRuleState, InterfaceKind, LinkEvent, MacAddr, NearbyNetwork,
+    NetbiosInfo, NetworkCategory, WifiConnection,
 };
 
 /// Why a scenario could not be loaded.
@@ -16,6 +16,8 @@ pub enum ScenarioError {
     Io(#[from] std::io::Error),
     #[error("invalid scenario JSON: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("invalid scenario: {0}")]
+    Invalid(String),
 }
 
 /// On-disk scenario format. Kept separate from the public [`crate::Interface`]
@@ -35,6 +37,9 @@ pub(super) struct Scenario {
     /// Outside hosts: they answer ping and TCP probes but are not on the LAN.
     #[serde(default)]
     pub internet: Vec<ScenarioHost>,
+    /// The routers after the gateway on the way to any internet host, in order.
+    #[serde(default)]
+    pub route: Vec<ScenarioHop>,
     /// DNS servers that never answer.
     #[serde(default)]
     pub dns_down: Vec<Ipv4Addr>,
@@ -47,6 +52,60 @@ pub(super) struct Scenario {
     /// The firewall, applied to all three profiles.
     #[serde(default)]
     pub firewall: ScenarioFirewall,
+    /// Link events, each sent once when scenario time passes `at_s`.
+    #[serde(default)]
+    pub link_events: Vec<ScenarioLinkEvent>,
+}
+
+/// A link event scheduled at scenario second `at_s`.
+#[derive(Clone, Debug, Deserialize)]
+pub(super) struct ScenarioLinkEvent {
+    pub at_s: u64,
+    pub event: ScenarioLinkKind,
+}
+
+/// A [`LinkEvent`] without its timestamp, as a scenario file spells it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(super) enum ScenarioLinkKind {
+    WifiDisconnected {
+        reason: DisconnectReason,
+        #[serde(default)]
+        raw_reason: Option<u32>,
+    },
+    WifiConnected {
+        #[serde(default)]
+        bssid: Option<String>,
+    },
+    WifiRoamed {
+        #[serde(default)]
+        from: Option<String>,
+        #[serde(default)]
+        to: Option<String>,
+    },
+    InterfaceDown,
+    InterfaceUp,
+    AddressChanged,
+}
+
+impl ScenarioLinkKind {
+    /// The event stamped with `at` milliseconds.
+    pub fn at(self, at: i64) -> LinkEvent {
+        match self {
+            ScenarioLinkKind::WifiDisconnected { reason, raw_reason } => {
+                LinkEvent::WifiDisconnected {
+                    at,
+                    reason,
+                    raw_reason,
+                }
+            }
+            ScenarioLinkKind::WifiConnected { bssid } => LinkEvent::WifiConnected { at, bssid },
+            ScenarioLinkKind::WifiRoamed { from, to } => LinkEvent::WifiRoamed { at, from, to },
+            ScenarioLinkKind::InterfaceDown => LinkEvent::InterfaceDown { at },
+            ScenarioLinkKind::InterfaceUp => LinkEvent::InterfaceUp { at },
+            ScenarioLinkKind::AddressChanged => LinkEvent::AddressChanged { at },
+        }
+    }
 }
 
 fn default_category() -> NetworkCategory {
@@ -86,17 +145,55 @@ impl From<ScenarioRule> for FirewallRuleState {
     }
 }
 
-/// One scheduled change to a device, active in a (possibly repeating) window.
+/// A router on the way out to the internet.
+#[derive(Debug, Deserialize)]
+pub(super) struct ScenarioHop {
+    pub ip: Ipv4Addr,
+    /// Round-trip time in milliseconds; `null` means the router stays silent.
+    pub ping_ms: Option<u64>,
+}
+
+/// One scheduled change to a device, route hop, internet host or the Wi-Fi
+/// link, active in a (possibly repeating) window. Exactly one of `ip`, `hop`,
+/// `host` and `wifi` is set; a `wifi` entry needs no `set`.
 #[derive(Debug, Deserialize)]
 pub(super) struct TimelineEntry {
-    pub ip: Ipv4Addr,
+    /// A LAN device.
+    pub ip: Option<Ipv4Addr>,
+    /// An index into `route`.
+    pub hop: Option<usize>,
+    /// An internet host.
+    pub host: Option<Ipv4Addr>,
+    /// The Wi-Fi connection's state while the entry is active.
+    pub wifi: Option<WifiOverride>,
     pub from_s: u64,
     pub until_s: Option<u64>,
     pub every_s: Option<u64>,
+    #[serde(default)]
     pub set: Override,
 }
 
+/// What `wifi_current` reports while a `wifi` timeline entry is active.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub(super) struct WifiOverride {
+    /// `false` means no connection at all.
+    pub connected: bool,
+    /// Replaces the scenario connection's signal strength.
+    pub rssi_dbm: i32,
+}
+
 impl TimelineEntry {
+    /// Whether exactly one of `ip`, `hop`, `host` and `wifi` is set.
+    pub fn has_one_target(&self) -> bool {
+        let set = [
+            self.ip.is_some(),
+            self.hop.is_some(),
+            self.host.is_some(),
+            self.wifi.is_some(),
+        ];
+        set.into_iter().filter(|s| *s).count() == 1
+    }
+
     /// Whether the entry applies at elapsed scenario second `t`.
     pub fn active_at(&self, t: u64) -> bool {
         if t < self.from_s {

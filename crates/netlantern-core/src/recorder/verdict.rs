@@ -1,0 +1,868 @@
+//! The verdict: which layer failed first, and how sure we are (pure).
+
+use std::collections::BTreeMap;
+
+use netlantern_platform::{DisconnectReason, LinkEvent};
+
+use super::assess::{assess, first_miss_at, Assessment};
+use super::config::{ms, RecorderConfig};
+use super::evidence::lines;
+use super::model::{
+    Confidence, Culprit, EpisodeKind, Layer, LayerState, LinkKind, Missing, Probe, Second,
+    SubCause, Verdict,
+};
+
+/// One finished episode, as the tracker hands it over: its seconds (context
+/// before the start through the recovery), whether a clock gap cut it,
+/// whether the route has a known ISP hop, and whether it was closed before it
+/// recovered (the network stayed gone for `disconnected_hold`).
+#[derive(Clone, Copy, Debug)]
+pub struct EpisodeInput<'a> {
+    pub seconds: &'a [Second],
+    pub cut_by_gap: bool,
+    pub isp_hop_known: bool,
+    pub still_down: bool,
+}
+
+/// The per-second assessment of an episode, and the time each layer first
+/// failed (outage) or first degraded (degradation).
+pub(crate) struct Analysis<'a> {
+    /// The real seconds, in order; long-episode marker seconds are left out.
+    pub seconds: Vec<&'a Second>,
+    /// One assessment per entry of `seconds`.
+    pub assessments: Vec<Assessment>,
+    pub kind: EpisodeKind,
+    /// `f[layer]` for an outage, `d[layer]` for a degradation.
+    pub times: BTreeMap<Layer, i64>,
+    pub tolerance_ms: i64,
+    pub rssi_floor_dbm: i32,
+}
+
+impl Analysis<'_> {
+    /// The latest real second at or before `at` (the first one if none).
+    pub fn second_at(&self, at: i64) -> Option<&Second> {
+        self.seconds
+            .iter()
+            .rev()
+            .find(|s| s.at <= at)
+            .or(self.seconds.first())
+            .copied()
+    }
+
+    /// The assessment of the latest real second at or before `at`.
+    pub fn assessment_at(&self, at: i64) -> Option<&Assessment> {
+        self.assessments.iter().rev().find(|a| a.at <= at)
+    }
+
+    /// Whether `layer` applied in any second of the episode.
+    pub fn has_layer(&self, layer: Layer) -> bool {
+        self.assessments
+            .iter()
+            .any(|a| a.states.contains_key(&layer))
+    }
+
+    /// The earliest failure (or degradation) time of any layer.
+    pub fn start(&self) -> Option<i64> {
+        self.times.values().min().copied()
+    }
+
+    /// Whether `at` lies in the episode proper (from its start, less the
+    /// timing tolerance, onward) rather than in the context before it. With
+    /// no start, every second counts.
+    pub fn in_episode(&self, at: i64) -> bool {
+        self.start().is_none_or(|t| at >= t - self.tolerance_ms)
+    }
+}
+
+/// The marker second a long episode leaves where its middle was dropped
+/// (see `tracker.rs`): exactly 1 ms after the last kept head second, with the
+/// same link, nothing probed and nothing happened. It is no evidence of
+/// anything. A real idle second sits on the tick grid, so it is never taken
+/// for one.
+fn is_marker(prev: Option<&Second>, s: &Second) -> bool {
+    prev.is_some_and(|p| s.at == p.at + 1 && s.link == p.link)
+        && s.router == Probe::NotProbed
+        && s.upstream.is_empty()
+        && s.isp == Probe::NotProbed
+        && s.internet == Probe::NotProbed
+        && s.dns == Probe::NotProbed
+        && s.events.is_empty()
+        && s.portal.is_none()
+}
+
+/// The episode's seconds split at its marker seconds, which are left out.
+fn runs(seconds: &[Second]) -> Vec<&[Second]> {
+    let mut out = vec![];
+    let mut from = 0;
+    for i in 0..seconds.len() {
+        let prev = i.checked_sub(1).map(|j| &seconds[j]);
+        if is_marker(prev, &seconds[i]) {
+            out.push(&seconds[from..i]);
+            from = i + 1;
+        }
+    }
+    out.push(&seconds[from..]);
+    out
+}
+
+/// Assesses every real second. Markers split the episode into runs that are
+/// assessed on their own, so no look-back reaches across a dropped middle.
+pub(crate) fn analyse<'a>(input: &EpisodeInput<'a>, cfg: &RecorderConfig) -> Analysis<'a> {
+    let mut seconds = vec![];
+    let mut assessments = vec![];
+    let mut failed: BTreeMap<Layer, i64> = BTreeMap::new();
+    let mut degraded: BTreeMap<Layer, i64> = BTreeMap::new();
+    for run in runs(input.seconds) {
+        for i in 0..run.len() {
+            let window = &run[..=i];
+            let a = assess(window, cfg);
+            for (layer, state) in a.faults() {
+                match state {
+                    LayerState::Failed => {
+                        // Backdated to the first miss of the run that failed it.
+                        let t = first_miss_at(window, layer).unwrap_or(a.at);
+                        failed.entry(layer).or_insert(t);
+                    }
+                    LayerState::Degraded => {
+                        degraded.entry(layer).or_insert(a.at);
+                    }
+                    _ => {}
+                }
+            }
+            seconds.push(&run[i]);
+            assessments.push(a);
+        }
+    }
+    let (kind, times) = if failed.is_empty() {
+        (EpisodeKind::Degradation, degraded)
+    } else {
+        (EpisodeKind::Outage, failed)
+    };
+    Analysis {
+        seconds,
+        assessments,
+        kind,
+        times,
+        tolerance_ms: ms(cfg.tolerance),
+        rssi_floor_dbm: cfg.rssi_floor_dbm,
+    }
+}
+
+/// Decides the episode's kind and verdict (spec 5.1): the lowest layer that
+/// failed (or degraded) first, within the timing tolerance, is the culprit.
+pub fn judge(input: &EpisodeInput<'_>, cfg: &RecorderConfig) -> (EpisodeKind, Verdict) {
+    let analysis = analyse(input, cfg);
+    let mut verdict = decide(input, &analysis);
+    verdict.evidence = lines(input, &analysis, &verdict);
+    (analysis.kind, verdict)
+}
+
+fn verdict(culprit: Culprit, confidence: Confidence, missing: Vec<Missing>) -> Verdict {
+    Verdict {
+        culprit,
+        sub_cause: None,
+        confidence,
+        missing,
+        evidence: vec![],
+    }
+}
+
+/// The layer a culprit names, if it names one.
+pub(crate) fn culprit_layer(c: Culprit) -> Option<Layer> {
+    match c {
+        Culprit::WifiConnection | Culprit::Adapter => Some(Layer::Link),
+        Culprit::Router => Some(Layer::Router),
+        Culprit::ModemOrUpstream => Some(Layer::Upstream),
+        Culprit::Isp => Some(Layer::Isp),
+        Culprit::InternetBeyond | Culprit::WiderInternet => Some(Layer::Internet),
+        Culprit::Dns => Some(Layer::Dns),
+        Culprit::SignInPage | Culprit::NotSure => None,
+    }
+}
+
+fn decide(input: &EpisodeInput<'_>, a: &Analysis<'_>) -> Verdict {
+    if input.cut_by_gap {
+        return verdict(Culprit::NotSure, Confidence::Medium, vec![Missing::Asleep]);
+    }
+    if a.seconds
+        .iter()
+        .any(|s| a.in_episode(s.at) && s.portal == Some(true))
+    {
+        return verdict(Culprit::SignInPage, Confidence::High, vec![]);
+    }
+    let Some((&lowest, &t)) = a.times.iter().next() else {
+        // Nothing crossed a threshold: nothing to name.
+        return verdict(Culprit::NotSure, Confidence::Medium, vec![]);
+    };
+    let higher = a.times.range(lowest..).skip(1).map(|(_, t)| *t).min();
+    if higher.is_some_and(|h| t > h + a.tolerance_ms) {
+        return verdict(
+            Culprit::NotSure,
+            Confidence::Medium,
+            vec![Missing::MixedEvidence],
+        );
+    }
+
+    let mut v = verdict(Culprit::NotSure, Confidence::High, vec![]);
+    match lowest {
+        Layer::Link => link_culprit(a, t, &mut v),
+        Layer::Router => v.culprit = Culprit::Router,
+        Layer::Upstream => v.culprit = Culprit::ModemOrUpstream,
+        Layer::Isp => v.culprit = Culprit::Isp,
+        Layer::Internet => {
+            let isp_ok = a
+                .assessment_at(t)
+                .and_then(|x| x.states.get(&Layer::Isp))
+                .is_some_and(|s| *s == LayerState::Ok);
+            if input.isp_hop_known && isp_ok {
+                v.culprit = Culprit::WiderInternet;
+            } else {
+                // No ISP hop, or one that can't be seen answering: the ISP and
+                // the wider internet can't be told apart.
+                v.culprit = Culprit::InternetBeyond;
+                v.confidence = Confidence::Medium;
+            }
+        }
+        Layer::Dns => v.culprit = Culprit::Dns,
+    }
+
+    // Layers at or below the culprit that went unprobed for more than 20%
+    // of the episode (not its context before) lower the confidence.
+    let episode: Vec<&Assessment> = a
+        .assessments
+        .iter()
+        .filter(|x| a.in_episode(x.at))
+        .collect();
+    let total = episode.len();
+    for layer in [
+        Layer::Link,
+        Layer::Router,
+        Layer::Upstream,
+        Layer::Isp,
+        Layer::Internet,
+        Layer::Dns,
+    ]
+    .into_iter()
+    .filter(|l| *l <= lowest)
+    {
+        let unknown = episode
+            .iter()
+            .filter(|x| x.states.get(&layer) == Some(&LayerState::Unknown))
+            .count();
+        if unknown * 5 > total {
+            v.confidence = Confidence::Medium;
+            v.missing.push(Missing::ProbesMissing(layer));
+        }
+    }
+    v
+}
+
+fn is_wifi_event(e: &LinkEvent) -> bool {
+    matches!(
+        e,
+        LinkEvent::WifiDisconnected { .. }
+            | LinkEvent::WifiConnected { .. }
+            | LinkEvent::WifiRoamed { .. }
+    )
+}
+
+/// The link failed (or degraded) first, at `t`: this PC's adapter, or the
+/// Wi-Fi connection with a sub-cause from the disconnect reason.
+fn link_culprit(a: &Analysis<'_>, t: i64, v: &mut Verdict) {
+    let from = t - a.tolerance_ms;
+    let events: Vec<&LinkEvent> = a
+        .seconds
+        .iter()
+        .filter(|s| s.at >= from)
+        .flat_map(|s| s.events.iter())
+        .collect();
+    let ethernet = a
+        .second_at(t)
+        .is_some_and(|s| s.link.kind == LinkKind::Ethernet);
+    let adapter_event = events.iter().any(|e| {
+        matches!(
+            e,
+            LinkEvent::InterfaceDown { .. } | LinkEvent::AddressChanged { .. }
+        )
+    });
+    let wifi_event = events.iter().any(|e| is_wifi_event(e));
+    if ethernet || (adapter_event && !wifi_event) {
+        v.culprit = Culprit::Adapter;
+        return;
+    }
+    v.culprit = Culprit::WifiConnection;
+    if a.kind == EpisodeKind::Degradation {
+        // A weak signal, not a disconnect.
+        return;
+    }
+    v.sub_cause = events
+        .iter()
+        .find_map(|e| match e {
+            LinkEvent::WifiDisconnected { reason, .. } => Some(match reason {
+                DisconnectReason::AccessPointWentAway => Some(SubCause::AccessPointWentAway),
+                DisconnectReason::ThisPcDisconnected => Some(SubCause::ThisPcDisconnected),
+                DisconnectReason::Unknown => None,
+            }),
+            _ => None,
+        })
+        .flatten();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::recorder::evidence::evidence_lines;
+    use crate::recorder::model::{Confidence, Culprit, Layer, LinkKind, Missing, Probe, SubCause};
+    use crate::recorder::testutil::sec;
+    use netlantern_platform::{DisconnectReason, LinkEvent};
+
+    /// `n` copies of a token, space separated.
+    fn r(tok: &str, n: usize) -> String {
+        vec![tok; n].join(" ")
+    }
+
+    /// Builds seconds `0..n` from per-layer token strings. Probe tokens: `ok`,
+    /// `miss`, `slow`, `none`; link tokens: `up`, `down`, `weak`. `upstream`
+    /// is one private hop. Unlisted layers keep the healthy defaults of `sec`.
+    fn secs(spec: &[(&str, &str)]) -> Vec<Second> {
+        let rows: Vec<(&str, Vec<&str>)> = spec
+            .iter()
+            .map(|(l, s)| (*l, s.split_whitespace().collect()))
+            .collect();
+        let n = rows.iter().map(|(_, t)| t.len()).max().unwrap_or(0);
+        (0..n)
+            .map(|i| {
+                let mut s = sec(i as i64);
+                for (layer, toks) in &rows {
+                    let Some(tok) = toks.get(i) else { continue };
+                    let slow = match *layer {
+                        "router" | "upstream" => 150.0,
+                        "isp" => 200.0,
+                        _ => 400.0,
+                    };
+                    let probe = match *tok {
+                        "ok" => Probe::Answered { rtt_ms: 10.0 },
+                        "miss" => Probe::NoAnswer,
+                        "slow" => Probe::Answered { rtt_ms: slow },
+                        _ => Probe::NotProbed,
+                    };
+                    match *layer {
+                        "link" => match *tok {
+                            "down" => s.link.connected = false,
+                            "weak" => s.link.rssi_dbm = Some(-85),
+                            _ => {}
+                        },
+                        "router" => s.router = probe,
+                        "upstream" => s.upstream = vec![probe],
+                        "isp" => s.isp = probe,
+                        "internet" => s.internet = probe,
+                        "dns" => s.dns = probe,
+                        other => panic!("unknown layer {other}"),
+                    }
+                }
+                s
+            })
+            .collect()
+    }
+
+    fn run(seconds: &[Second], isp_hop_known: bool) -> (EpisodeKind, Verdict) {
+        let input = EpisodeInput {
+            seconds,
+            cut_by_gap: false,
+            isp_hop_known,
+            still_down: false,
+        };
+        judge(&input, &RecorderConfig::default())
+    }
+
+    fn texts(v: &Verdict) -> Vec<String> {
+        v.evidence.iter().map(|e| e.text.clone()).collect()
+    }
+
+    fn never_your_pc(v: &Verdict) {
+        for t in texts(v) {
+            assert!(!t.to_lowercase().contains("your pc"), "blames the PC: {t}");
+        }
+    }
+
+    /// Ten good seconds, five missed, one good (the recovery).
+    fn down5() -> String {
+        format!("{} {} ok", r("ok", 10), r("miss", 5))
+    }
+
+    #[test]
+    fn router_down_while_wifi_connected_is_router() {
+        let s = secs(&[("router", &down5()), ("internet", &down5())]);
+        let (kind, v) = run(&s, false);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::Router);
+        assert_eq!(v.confidence, Confidence::High);
+        assert!(v.missing.is_empty());
+        let t = texts(&v);
+        assert_eq!(t[0], "The router stopped answering.");
+        assert_eq!(v.evidence[0].at, 10_000);
+        assert_eq!(v.evidence[0].layer, Some(Layer::Router));
+        assert!(
+            t.iter()
+                .any(|x| x
+                    == "This PC stayed connected to Wi-Fi with a good signal (\u{2212}50 dBm).")
+        );
+        let last = v.evidence.last().unwrap();
+        assert_eq!(last.text, "Everything answered again after 5 s.");
+        assert_eq!(last.at, 15_000);
+        never_your_pc(&v);
+    }
+
+    #[test]
+    fn ap_reboot_seen_as_wifi_drop_says_access_point_went_away() {
+        let mut s = secs(&[
+            ("link", &format!("{} {} up", r("up", 10), r("down", 5))),
+            ("router", &down5()),
+            ("internet", &down5()),
+        ]);
+        s[10].events.push(LinkEvent::WifiDisconnected {
+            at: 10_100,
+            reason: DisconnectReason::AccessPointWentAway,
+            raw_reason: None,
+        });
+        let (kind, v) = run(&s, false);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::WifiConnection);
+        assert_eq!(v.sub_cause, Some(SubCause::AccessPointWentAway));
+        assert_eq!(v.confidence, Confidence::High);
+        assert!(texts(&v)[0].starts_with("The Wi-Fi connection dropped"));
+        never_your_pc(&v);
+    }
+
+    #[test]
+    fn unknown_disconnect_reason_has_no_sub_cause_and_stays_neutral() {
+        let mut s = secs(&[
+            ("link", &format!("{} {} up", r("up", 10), r("down", 5))),
+            ("router", &down5()),
+        ]);
+        s[10].events.push(LinkEvent::WifiDisconnected {
+            at: 10_100,
+            reason: DisconnectReason::Unknown,
+            raw_reason: None,
+        });
+        let (_, v) = run(&s, false);
+        assert_eq!(v.culprit, Culprit::WifiConnection);
+        assert_eq!(v.sub_cause, None);
+        assert_eq!(texts(&v)[0], "The Wi-Fi connection dropped.");
+        never_your_pc(&v);
+        for t in texts(&v) {
+            assert!(!t.contains("This PC disconnected"), "{t}");
+        }
+    }
+
+    #[test]
+    fn pc_side_disconnect_says_this_pc() {
+        let mut s = secs(&[
+            ("link", &format!("{} {} up", r("up", 10), r("down", 5))),
+            ("router", &down5()),
+            ("internet", &down5()),
+        ]);
+        s[10].events.push(LinkEvent::WifiDisconnected {
+            at: 10_050,
+            reason: DisconnectReason::ThisPcDisconnected,
+            raw_reason: Some(1),
+        });
+        let (_, v) = run(&s, false);
+        assert_eq!(v.culprit, Culprit::WifiConnection);
+        assert_eq!(v.sub_cause, Some(SubCause::ThisPcDisconnected));
+        assert!(texts(&v)[0].contains("This PC disconnected"));
+    }
+
+    #[test]
+    fn isp_hop_fails_first_is_isp() {
+        let s = secs(&[("isp", &down5()), ("internet", &down5())]);
+        let (_, v) = run(&s, true);
+        assert_eq!(v.culprit, Culprit::Isp);
+        assert_eq!(v.confidence, Confidence::High);
+        let t = texts(&v);
+        assert!(
+            t.contains(&"The router kept answering.".to_string()),
+            "{t:?}"
+        );
+    }
+
+    #[test]
+    fn a_hop_silent_long_before_the_internet_failed_is_never_isp() {
+        // The ISP hop went quiet at 3 s (a VPN came up); the internet only
+        // failed from 10 s.
+        let isp = format!("{} {}", r("ok", 3), r("miss", 13));
+        let s = secs(&[("isp", &isp), ("internet", &down5())]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_ne!(v.culprit, Culprit::Isp);
+        assert_eq!(v.culprit, Culprit::InternetBeyond);
+        assert_eq!(v.confidence, Confidence::Medium);
+        assert_eq!(v.evidence[0].at, 10_000);
+    }
+
+    #[test]
+    fn dns_failing_beside_a_silent_isp_hop_is_dns_without_a_false_isp_line() {
+        let isp = format!("{} {}", r("ok", 5), r("miss", 13));
+        let dns = format!("none ok {} miss miss {} ok", r("none", 8), r("none", 3));
+        let s = secs(&[("isp", &isp), ("dns", &dns)]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::Dns);
+        let t = texts(&v);
+        assert!(!t.contains(&ISP_KEPT.to_string()), "{t:?}");
+        assert!(t.contains(
+            &"The ISP's first hop didn't answer test pings reliably, though traffic still passed."
+                .to_string()
+        ));
+    }
+
+    #[test]
+    fn private_hop_fails_is_modem_or_upstream_never_isp() {
+        let s = secs(&[
+            ("upstream", &down5()),
+            ("isp", &down5()),
+            ("internet", &down5()),
+        ]);
+        let (_, v) = run(&s, true);
+        assert_eq!(v.culprit, Culprit::ModemOrUpstream);
+        assert_ne!(v.culprit, Culprit::Isp);
+    }
+
+    #[test]
+    fn no_isp_hop_gives_internet_beyond_never_isp() {
+        let s = secs(&[("internet", &down5())]);
+        let (kind, v) = run(&s, false);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::InternetBeyond);
+        assert_ne!(v.culprit, Culprit::Isp);
+        assert_eq!(v.confidence, Confidence::Medium);
+        assert!(texts(&v).contains(
+            &"No equipment past your router answers test pings on this line, so the ISP and the wider internet can't be told apart."
+                .to_string()
+        ));
+    }
+
+    #[test]
+    fn internet_fails_with_isp_ok_is_wider_internet() {
+        let s = secs(&[("isp", &r("ok", 16)), ("internet", &down5())]);
+        let (_, v) = run(&s, true);
+        assert_eq!(v.culprit, Culprit::WiderInternet);
+        assert_eq!(v.confidence, Confidence::High);
+        assert!(texts(&v).contains(&"The ISP's first hop kept answering.".to_string()));
+    }
+
+    #[test]
+    fn dns_only_is_dns() {
+        let dns = format!("none ok {} miss miss {} ok", r("none", 9), r("none", 2));
+        let s = secs(&[("dns", &dns)]);
+        let (kind, v) = run(&s, false);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::Dns);
+        assert_eq!(v.confidence, Confidence::High);
+        assert_eq!(v.evidence[0].at, 11_000);
+    }
+
+    #[test]
+    fn portal_is_sign_in_page() {
+        let mut s = secs(&[("internet", &down5())]);
+        s[12].portal = Some(true);
+        let (_, v) = run(&s, false);
+        assert_eq!(v.culprit, Culprit::SignInPage);
+        assert_eq!(v.confidence, Confidence::High);
+        assert!(!v.evidence.is_empty());
+    }
+
+    #[test]
+    fn gap_is_not_sure_asleep() {
+        let s = secs(&[("router", &format!("{} {}", r("ok", 10), r("miss", 5)))]);
+        let input = EpisodeInput {
+            seconds: &s,
+            cut_by_gap: true,
+            isp_hop_known: false,
+            still_down: false,
+        };
+        let (_, v) = judge(&input, &RecorderConfig::default());
+        assert_eq!(v.culprit, Culprit::NotSure);
+        assert_eq!(v.missing, vec![Missing::Asleep]);
+        assert!(!v.evidence.is_empty());
+    }
+
+    #[test]
+    fn higher_layer_failing_long_before_a_lower_one_is_not_sure_mixed() {
+        let s = secs(&[
+            ("internet", &format!("{} {} ok", r("ok", 10), r("miss", 15))),
+            ("router", &format!("{} {} ok", r("ok", 20), r("miss", 5))),
+        ]);
+        let (kind, v) = run(&s, false);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::NotSure);
+        assert_eq!(v.missing, vec![Missing::MixedEvidence]);
+    }
+
+    #[test]
+    fn within_tolerance_the_lower_layer_wins() {
+        // The internet misses from 10.0 s; the router from 11.2 s.
+        let mut s = secs(&[
+            ("internet", &format!("{} {} ok", r("ok", 10), r("miss", 6))),
+            ("router", &format!("{} {} ok", r("ok", 11), r("miss", 5))),
+        ]);
+        for x in s.iter_mut().skip(11) {
+            x.at += 200;
+        }
+        let (_, v) = run(&s, false);
+        assert_eq!(v.culprit, Culprit::Router);
+        assert_eq!(v.evidence[0].at, 11_200);
+    }
+
+    #[test]
+    fn ethernet_unplugged_is_adapter() {
+        let mut s = secs(&[
+            ("link", &format!("{} {} up", r("up", 10), r("down", 5))),
+            ("router", &down5()),
+            ("internet", &down5()),
+        ]);
+        for x in s.iter_mut() {
+            x.link.kind = LinkKind::Ethernet;
+            x.link.rssi_dbm = None;
+        }
+        s[10].events.push(LinkEvent::InterfaceDown { at: 10_000 });
+        let (_, v) = run(&s, false);
+        assert_eq!(v.culprit, Culprit::Adapter);
+        assert_eq!(v.sub_cause, None);
+        never_your_pc(&v);
+    }
+
+    #[test]
+    fn interface_down_without_a_wifi_event_is_adapter_even_on_wifi() {
+        let mut s = secs(&[("router", &down5()), ("internet", &down5())]);
+        s[10].events.push(LinkEvent::InterfaceDown { at: 10_000 });
+        let (_, v) = run(&s, false);
+        assert_eq!(v.culprit, Culprit::Adapter);
+    }
+
+    #[test]
+    fn degradation_uses_first_degraded_layer() {
+        // The router turns slow at 10 s, the internet loses replies later.
+        let router = format!("{} {} ok", r("ok", 10), r("slow", 8));
+        let internet = format!("{} miss ok ok miss ok ok", r("ok", 13));
+        let s = secs(&[
+            ("router", &router),
+            ("isp", &r("ok", 19)),
+            ("internet", &internet),
+        ]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Degradation);
+        assert_eq!(v.culprit, Culprit::Router);
+        // Loss at the internet targets alone, with the ISP hop clean.
+        let s = secs(&[
+            ("isp", &r("ok", 20)),
+            (
+                "internet",
+                &format!("{} miss ok miss ok ok ok", r("ok", 13)),
+            ),
+        ]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Degradation);
+        assert_eq!(v.culprit, Culprit::WiderInternet);
+    }
+
+    #[test]
+    fn weak_signal_degradation_is_wifi_without_sub_cause() {
+        let link = format!("{} {} up", r("up", 5), r("weak", 13));
+        let router = format!("{} {} ok", r("ok", 10), r("slow", 8));
+        let s = secs(&[("link", &link), ("router", &router)]);
+        let (kind, v) = run(&s, false);
+        assert_eq!(kind, EpisodeKind::Degradation);
+        assert_eq!(v.culprit, Culprit::WifiConnection);
+        assert_eq!(v.sub_cause, None);
+        never_your_pc(&v);
+    }
+
+    #[test]
+    fn unknown_probes_lower_confidence() {
+        // The internet fails with a clean ISP hop, but the router went
+        // unprobed for three of the episode's eight seconds (from 8.5 s).
+        let router = format!("{} {} {}", r("ok", 11), r("none", 3), r("ok", 3));
+        let s = secs(&[
+            ("router", &router),
+            ("isp", &r("ok", 17)),
+            ("internet", &format!("{} ok", down5())),
+        ]);
+        let (_, v) = run(&s, true);
+        assert_eq!(v.culprit, Culprit::WiderInternet);
+        assert_eq!(v.confidence, Confidence::Medium);
+        assert_eq!(v.missing, vec![Missing::ProbesMissing(Layer::Router)]);
+    }
+
+    #[test]
+    fn long_episode_marker_seconds_are_not_evidence() {
+        // A marker second (all probes not probed, 1 ms off the grid) between
+        // the kept head and the sliding end must not count as missing probes.
+        let mut s = secs(&[("router", &down5()), ("internet", &down5())]);
+        let marker = |at: i64| Second {
+            at,
+            events: vec![],
+            router: Probe::NotProbed,
+            upstream: vec![],
+            isp: Probe::NotProbed,
+            internet: Probe::NotProbed,
+            dns: Probe::NotProbed,
+            portal: None,
+            ..sec(0)
+        };
+        for k in [3, 7, 9, 12, 14] {
+            let at = s[k - 1].at + 1;
+            s.insert(k, marker(at));
+        }
+        let (_, v) = run(&s, false);
+        assert_eq!(v.culprit, Culprit::Router);
+        assert_eq!(v.confidence, Confidence::High);
+        assert!(v.missing.is_empty());
+    }
+
+    const BEYOND: &str = "No equipment past your router answers test pings on this line, so the ISP and the wider internet can't be told apart.";
+    const ISP_KEPT: &str = "The ISP's first hop kept answering.";
+
+    fn no_false_isp_lines(v: &Verdict) {
+        let t = texts(v);
+        assert!(!t.iter().any(|x| x == BEYOND), "{t:?}");
+        assert!(!t.iter().any(|x| x == ISP_KEPT), "{t:?}");
+        assert!(
+            t.iter().any(|x| x.contains("wasn't answering reliably")),
+            "{t:?}"
+        );
+        never_your_pc(v);
+    }
+
+    #[test]
+    fn isp_hop_known_but_degraded_is_internet_beyond_without_false_lines() {
+        // The ISP hop loses replies at 7 s and 9 s (degraded, not failed);
+        // the internet fails from 10 s.
+        let isp = format!("{} miss ok miss {}", r("ok", 7), r("ok", 6));
+        let s = secs(&[("isp", &isp), ("internet", &down5())]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::InternetBeyond);
+        assert_eq!(v.confidence, Confidence::Medium);
+        no_false_isp_lines(&v);
+    }
+
+    #[test]
+    fn isp_hop_known_but_unknown_is_internet_beyond_without_false_lines() {
+        // The ISP hop goes unprobed from the moment the internet fails.
+        let isp = format!("{} {}", r("ok", 10), r("none", 6));
+        let s = secs(&[("isp", &isp), ("internet", &down5())]);
+        let (_, v) = run(&s, true);
+        assert_eq!(v.culprit, Culprit::InternetBeyond);
+        assert_eq!(v.confidence, Confidence::Medium);
+        no_false_isp_lines(&v);
+    }
+
+    #[test]
+    fn unprobed_router_during_the_episode_counts_despite_long_context() {
+        // 120 s of healthy context, then a 20 s internet outage during which
+        // the router went unprobed: 20 of 141 seconds overall, but nearly all
+        // of the episode itself.
+        let router = format!("{} {} ok", r("ok", 120), r("none", 20));
+        let internet = format!("{} {} ok", r("ok", 120), r("miss", 20));
+        let s = secs(&[
+            ("router", &router),
+            ("isp", &r("ok", 141)),
+            ("internet", &internet),
+        ]);
+        let (_, v) = run(&s, true);
+        assert_eq!(v.culprit, Culprit::WiderInternet);
+        assert_eq!(v.confidence, Confidence::Medium);
+        assert_eq!(v.missing, vec![Missing::ProbesMissing(Layer::Router)]);
+    }
+
+    #[test]
+    fn a_portal_match_in_the_context_is_not_a_sign_in_page() {
+        let down = format!("{} {} ok", r("ok", 120), r("miss", 5));
+        let mut s = secs(&[("router", &down), ("internet", &down)]);
+        s[60].portal = Some(true);
+        let (_, v) = run(&s, false);
+        assert_eq!(v.culprit, Culprit::Router);
+        assert_eq!(v.confidence, Confidence::High);
+    }
+
+    #[test]
+    fn a_real_idle_second_on_the_grid_is_not_a_marker() {
+        // Seconds 12..=15 probed nothing at all, but sit on the tick grid:
+        // they are real, so the router counts as unprobed for them.
+        let router = format!("{} {} {} ok ok", r("ok", 12), r("none", 4), "ok");
+        let internet = format!("{} miss miss {} miss ok", r("ok", 10), r("none", 4));
+        let s = secs(&[("router", &router), ("internet", &internet)]);
+        assert!(s[12..16].iter().all(|x| x.router == Probe::NotProbed
+            && x.internet == Probe::NotProbed
+            && x.isp == Probe::NotProbed
+            && x.dns == Probe::NotProbed
+            && x.upstream.is_empty()));
+        let (_, v) = run(&s, false);
+        assert_eq!(v.culprit, Culprit::InternetBeyond);
+        assert!(
+            v.missing.contains(&Missing::ProbesMissing(Layer::Router)),
+            "{:?}",
+            v.missing
+        );
+    }
+
+    #[test]
+    fn an_episode_closed_while_still_down_says_so_and_never_recovered() {
+        let s = secs(&[
+            ("link", &format!("{} {}", r("up", 10), r("down", 20))),
+            ("router", &format!("{} {}", r("ok", 10), r("miss", 20))),
+            ("internet", &format!("{} {}", r("ok", 10), r("miss", 20))),
+        ]);
+        let input = EpisodeInput {
+            seconds: &s,
+            cut_by_gap: false,
+            isp_hop_known: false,
+            still_down: true,
+        };
+        let (kind, v) = judge(&input, &RecorderConfig::default());
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::WifiConnection);
+        let t = texts(&v);
+        assert!(!t.iter().any(|x| x.contains("answered again")), "{t:?}");
+        let last = v.evidence.last().unwrap();
+        assert_eq!(
+            last.text,
+            "The connection was still down after 19 s, so recording paused until a network came back."
+        );
+        assert_eq!(last.at, 29_000);
+    }
+
+    #[test]
+    fn double_nat_without_an_isp_hop_never_contradicts_itself() {
+        // A modem (another router) between the router and the ISP answers;
+        // nothing past it does.
+        let s = secs(&[("upstream", &r("ok", 16)), ("internet", &down5())]);
+        let (_, v) = run(&s, false);
+        assert_eq!(v.culprit, Culprit::InternetBeyond);
+        assert_eq!(v.confidence, Confidence::Medium);
+        let t = texts(&v);
+        assert!(!t.contains(&BEYOND.to_string()), "{t:?}");
+        assert!(t.contains(
+            &"No equipment further out than your modem answers test pings on this line, so the ISP and the wider internet can't be told apart."
+                .to_string()
+        ), "{t:?}");
+        assert!(
+            t.contains(&"The devices between your router and the ISP kept answering.".to_string()),
+            "{t:?}"
+        );
+    }
+
+    #[test]
+    fn evidence_lines_matches_judge() {
+        let s = secs(&[("router", &down5()), ("internet", &down5())]);
+        let input = EpisodeInput {
+            seconds: &s,
+            cut_by_gap: false,
+            isp_hop_known: false,
+            still_down: false,
+        };
+        let (_, v) = judge(&input, &RecorderConfig::default());
+        assert_eq!(evidence_lines(&input, &v), v.evidence);
+    }
+}

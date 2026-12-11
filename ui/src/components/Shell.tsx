@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { NavLink, Outlet } from "react-router";
+import { extensionPages } from "@netlantern/extensions";
 import { useAlerts } from "../api/alerts";
 
 const iconProps = {
@@ -83,6 +84,22 @@ const NAV: { to: string; label: string; icon: ReactNode }[] = [
   },
 ];
 
+/** The private build's pages, after the built-in links, in `navOrder`. */
+function extensionNav() {
+  return [...extensionPages]
+    .sort((a, b) => a.navOrder - b.navOrder)
+    .map(({ path, label }) => ({
+      to: `/${path.replace(/^\//, "")}`,
+      label,
+      icon: (
+        <svg {...iconProps}>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 8v8M8 12h8" />
+        </svg>
+      ),
+    }));
+}
+
 const linkBase =
   "flex min-h-11 items-center gap-2.5 rounded-lg px-3 text-sm font-medium no-underline hover:bg-surface-2 hover:text-text";
 
@@ -103,7 +120,7 @@ export function Shell() {
           Net Lantern
         </div>
         <nav aria-label="App" className="flex flex-row flex-wrap gap-1 min-[760px]:flex-col">
-          {NAV.map(({ to, label, icon }) => (
+          {[...NAV, ...extensionNav()].map(({ to, label, icon }) => (
             <NavLink
               key={to}
               to={to}

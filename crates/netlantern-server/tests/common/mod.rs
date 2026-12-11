@@ -11,7 +11,8 @@ use netlantern_core::discover::DiscoverConfig;
 use netlantern_core::{Db, DiagnoseConfig, ScanConfig, Store};
 use netlantern_platform::{NetIo, Platform, SimNetwork};
 use netlantern_server::{
-    router, AccessPolicy, AppState, HostInfo, LogTaps, LoopbackLanBinder, PhoneAccess,
+    router, router_with, AccessPolicy, AppState, Extension, HostInfo, LogTaps, LoopbackLanBinder,
+    PhoneAccess,
 };
 use reqwest::header::HeaderMap;
 use reqwest::{Client, RequestBuilder};
@@ -88,6 +89,14 @@ impl Server {
         Self::build_host(sim.clone(), sim, store, None, false, Some(host)).await
     }
 
+    /// A server whose router carries `extensions`, as the private build's
+    /// host wires them.
+    pub async fn with_extensions(extensions: Vec<Arc<dyn Extension>>) -> Self {
+        let sim = Arc::new(sim("home"));
+        let store = Store::new(Db::open_in_memory().unwrap());
+        Self::build_all(sim.clone(), sim, store, None, false, None, extensions).await
+    }
+
     async fn build_with(
         platform: Arc<dyn Platform>,
         netio: Arc<dyn NetIo>,
@@ -105,6 +114,18 @@ impl Server {
         logs: Option<LogTaps>,
         phone: bool,
         host: Option<HostInfo>,
+    ) -> Self {
+        Self::build_all(platform, netio, store, logs, phone, host, Vec::new()).await
+    }
+
+    async fn build_all(
+        platform: Arc<dyn Platform>,
+        netio: Arc<dyn NetIo>,
+        store: Store,
+        logs: Option<LogTaps>,
+        phone: bool,
+        host: Option<HostInfo>,
+        extensions: Vec<Arc<dyn Extension>>,
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -144,7 +165,7 @@ impl Server {
             state.phone = Some(Arc::clone(&access));
             access.attach_router(router(state.clone()));
         }
-        let app = router(state.clone());
+        let app = router_with(state.clone(), &extensions);
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Self { port, state }
     }

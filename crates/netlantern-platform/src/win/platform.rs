@@ -6,14 +6,16 @@ use async_trait::async_trait;
 
 use super::adapters::active_adapter_guid;
 use super::arp::arp_resolve_blocking;
+use super::events::LinkEventSource;
 use super::firewall::read_firewall_status;
-use super::icmp::ping_blocking;
+use super::icmp::{ping_blocking, ping_ttl_blocking};
 use super::netlist::read_network_category;
 use super::wlan::{wifi_bss_list_blocking, wifi_current_blocking, wifi_scan_start_blocking};
 use super::{read_adapters, read_neighbors};
 use crate::{
-    choose_interface, tcp_connect_probe, ArpEntry, FirewallStatus, Interface, MacAddr,
-    NearbyNetwork, NetworkCategory, PingReply, Platform, PlatformError, TcpProbe, WifiConnection,
+    choose_interface, tcp_connect_probe, ArpEntry, FirewallStatus, HopReply, Interface, LinkEvent,
+    MacAddr, NearbyNetwork, NetworkCategory, PingReply, Platform, PlatformError, TcpProbe,
+    WifiConnection,
 };
 
 /// How long a Wi-Fi scan waits after `WlanScan` before reading the BSS list.
@@ -24,6 +26,7 @@ const SCAN_WAIT: Duration = Duration::from_secs(4);
 #[derive(Default)]
 pub struct WindowsPlatform {
     if_index: Mutex<Option<u32>>,
+    links: LinkEventSource,
 }
 
 impl WindowsPlatform {
@@ -61,6 +64,21 @@ impl Platform for WindowsPlatform {
         tokio::task::spawn_blocking(move || ping_blocking(ip, timeout))
             .await
             .map_err(join_err)?
+    }
+
+    async fn ping_ttl(
+        &self,
+        ip: Ipv4Addr,
+        ttl: u8,
+        timeout: Duration,
+    ) -> Result<HopReply, PlatformError> {
+        tokio::task::spawn_blocking(move || ping_ttl_blocking(ip, ttl, timeout))
+            .await
+            .map_err(join_err)?
+    }
+
+    fn link_events(&self) -> tokio::sync::broadcast::Receiver<LinkEvent> {
+        self.links.subscribe()
     }
 
     async fn arp_resolve(

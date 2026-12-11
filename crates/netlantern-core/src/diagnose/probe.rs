@@ -314,11 +314,27 @@ pub(crate) async fn fill_internet(
         progress.finish(&tcp_check(cfg));
     };
     let portal = async {
-        let res = netio.http_get(&cfg.portal_url, false).await;
-        let check = classify_portal(&res, &cfg.portal_expected_body);
+        let check = portal_check(netio, cfg).await;
         progress.update(|p| p.portal = check);
     };
     tokio::join!(pings, tcp, portal);
+}
+
+/// The captive-portal (connectivity) check: one plain HTTP request to the
+/// portal URL, not following redirects, classified.
+async fn portal_check(netio: &dyn NetIo, cfg: &DiagnoseConfig) -> PortalCheck {
+    let res = netio.http_get(&cfg.portal_url, false).await;
+    classify_portal(&res, &cfg.portal_expected_body)
+}
+
+/// Whether the connectivity check landed on a sign-in page: a redirect, or
+/// an answer that is not the expected text (what the internet judge calls a
+/// captive portal).
+pub(crate) async fn portal_matches(netio: &dyn NetIo, cfg: &DiagnoseConfig) -> bool {
+    matches!(
+        portal_check(netio, cfg).await,
+        PortalCheck::Redirect { .. } | PortalCheck::UnexpectedAnswer { .. }
+    )
 }
 
 /// Whether the internet answers: pings, a TCP connect and the connectivity

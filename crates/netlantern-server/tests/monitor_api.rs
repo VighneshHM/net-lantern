@@ -15,8 +15,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use futures::StreamExt;
 use netlantern_core::discover::DiscoverConfig;
 use netlantern_core::{
-    Db, DiagnoseConfig, EventKind, MonitorConfig, NoopNotifier, ScanConfig, ScanId, Store,
-    TokioClock,
+    Db, DiagnoseConfig, EventKind, MonitorConfig, NoopNotifier, RecorderConfig, ScanConfig, ScanId,
+    Store, TokioClock,
 };
 use netlantern_platform::SimNetwork;
 use netlantern_server::{router, AccessPolicy, AppState, MonitorParts};
@@ -82,6 +82,7 @@ impl Server {
                 config: MonitorConfig::default().scaled(SPEED),
                 notifier: Arc::new(NoopNotifier),
                 clock: Arc::new(TokioClock::new(epoch)),
+                recorder: RecorderConfig::default(),
             },
             AccessPolicy::for_port(port, &[]),
         );

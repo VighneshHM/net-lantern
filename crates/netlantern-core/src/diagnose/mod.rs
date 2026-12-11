@@ -8,6 +8,8 @@ mod manager;
 mod model;
 mod probe;
 
+pub(crate) use probe::portal_matches;
+
 pub use copy::{explanation, fix, headline};
 pub use judge::{
     classify_portal, judge_dns, judge_internet, judge_link, judge_router, judge_website, skipped,

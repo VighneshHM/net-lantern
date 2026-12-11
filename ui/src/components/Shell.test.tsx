@@ -1,23 +1,69 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { screen } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { screen, within } from "@testing-library/react";
 import { AppRoutes } from "../App";
 import { alert } from "../test/fixtures";
 import { mockFetch } from "../test/mockFetch";
 import { renderWithProviders, resetLive } from "../test/render";
+
+/** The private build's pages; empty (as in the public build) unless a test fills it. */
+const ext = vi.hoisted(() => ({
+  pages: [] as {
+    path: string;
+    label: string;
+    navOrder: number;
+    element: ReactNode;
+  }[],
+}));
+vi.mock("@netlantern/extensions", () => ({ extensionPages: ext.pages }));
 
 function renderAt(path: string) {
   return renderWithProviders(<AppRoutes />, path);
 }
 
 beforeEach(() => {
+  ext.pages.length = 0;
   resetLive();
   mockFetch({ "GET /api/network": 200, "GET /api/devices": [200, []] });
 });
 
 describe("Shell", () => {
+  it("no_extension_pages_by_default", () => {
+    renderAt("/");
+    expect(
+      within(screen.getByRole("navigation", { name: "App" }))
+        .getAllByRole("link")
+        .map((l) => l.textContent),
+    ).toEqual(["Dashboard", "Devices", "Map", "Diagnose", "Alerts", "Settings"]);
+  });
+
+  it("extension_pages_get_a_route_and_a_nav_link", () => {
+    ext.pages.push(
+      {
+        path: "office",
+        label: "Office",
+        navOrder: 20,
+        element: <h1>Office page</h1>,
+      },
+      { path: "pro", label: "Pro", navOrder: 10, element: <h1>Pro page</h1> },
+    );
+    renderAt("/office");
+    // After the built-in links, in navOrder.
+    expect(
+      within(screen.getByRole("navigation", { name: "App" }))
+        .getAllByRole("link")
+        .map((l) => l.textContent),
+    ).toEqual(["Dashboard", "Devices", "Map", "Diagnose", "Alerts", "Settings", "Pro", "Office"]);
+    expect(screen.getByRole("heading", { level: 1, name: "Office page" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Office" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Pro" })).not.toHaveAttribute("aria-current");
+  });
+
   it("shows six nav links and marks the active one", () => {
     renderAt("/devices");
-    expect(screen.getAllByRole("link")).toHaveLength(6);
+    expect(
+      within(screen.getByRole("navigation", { name: "App" })).getAllByRole("link"),
+    ).toHaveLength(6);
     expect(screen.getByRole("link", { name: "Devices" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Dashboard" })).not.toHaveAttribute("aria-current");
   });
