@@ -1,9 +1,10 @@
 //! Running one lab script against the real recorder on tokio's paused clock.
 //!
 //! This mirrors the rig in `netlantern-core`'s recorder tests. The store runs
-//! on its own thread, so while the recorder waits for it the paused runtime
-//! may jump to the next timer; time is therefore moved in small steps
-//! ([`STEP`]), which bounds each such jump.
+//! on its own thread, but `Db` waits for it through `spawn_blocking`,
+//! so the paused clock does not advance while the store works. Time is moved
+//! in small steps ([`STEP`]) so the run stops at a fine grain of scenario
+//! time (the sleep, the end).
 
 use std::sync::Arc;
 use std::time::Duration;

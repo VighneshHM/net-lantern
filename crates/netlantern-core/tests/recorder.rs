@@ -1,9 +1,10 @@
 //! End-to-end flight recorder tests: the recorder runs on tokio's paused clock
 //! against a simulated network's timeline and stores judged episodes.
 //!
-//! The store runs on its own thread, so while the recorder waits for it the
-//! paused runtime may jump to the next timer. Time is therefore moved in
-//! small steps ([`STEP`]), which bounds each such jump.
+//! The store runs on its own thread, but `Db` waits for it through
+//! `spawn_blocking`, so the paused clock does not advance while the store
+//! works. Time is moved in small steps ([`STEP`]) so each `sleep` in the
+//! tests stops at a fine grain of scenario time.
 
 use std::collections::HashSet;
 use std::net::Ipv4Addr;
