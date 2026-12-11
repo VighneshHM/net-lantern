@@ -70,3 +70,22 @@ fn an_episode_still_open_at_the_end_is_missed() {
     .unwrap();
     assert_eq!(got, vec![]);
 }
+
+#[test]
+fn bench_is_the_same_with_one_or_four_workers() {
+    use netlantern_lab::bench::{bench, BenchOptions};
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let go = |workers| {
+        bench(&BenchOptions {
+            dir: dir.clone(),
+            runs: 3,
+            seed: 1,
+            filter: None,
+            workers,
+        })
+        .unwrap()
+    };
+    let (one, four) = (go(1), go(4));
+    assert_eq!(one.render(), four.render());
+    assert_eq!(one.accuracy(), Some(1.0), "{}", one.render());
+}

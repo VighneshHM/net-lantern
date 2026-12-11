@@ -1,5 +1,6 @@
 //! The fault-injection lab: scripted faults run against the flight recorder.
 
+pub mod bench;
 pub mod jitter;
 pub mod run;
 pub mod score;

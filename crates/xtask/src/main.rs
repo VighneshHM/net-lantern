@@ -250,6 +250,16 @@ fn fail(msg: &str) -> ! {
     std::process::exit(1);
 }
 
+/// Run the fault lab in a child process, so xtask itself stays light.
+fn recorder_bench(args: &[String]) -> ! {
+    let status = std::process::Command::new("cargo")
+        .args(["run", "--release", "-q", "-p", "netlantern-lab", "--"])
+        .args(args)
+        .status()
+        .unwrap_or_else(|e| fail(&format!("cannot run cargo: {e}")));
+    std::process::exit(status.code().unwrap_or(1));
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
@@ -284,9 +294,10 @@ fn main() {
                 None => fail(&format!("CHANGELOG.md has no notes for {version}")),
             }
         }
+        [cmd, rest @ ..] if cmd == "recorder-bench" => recorder_bench(rest),
         _ => {
             eprintln!(
-                "usage: cargo run -p xtask -- oui <path/to/oui.csv> | version | check-version <tag> | release-notes <version>"
+                "usage: cargo run -p xtask -- oui <path/to/oui.csv> | version | check-version <tag> | release-notes <version> | recorder-bench [args...]"
             );
             std::process::exit(2);
         }
