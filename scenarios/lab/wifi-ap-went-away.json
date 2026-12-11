@@ -4,6 +4,10 @@
   "base": "wifi-cgnat",
   "timeline": [
     {"ip": "192.168.1.1", "from_s": 50, "until_s": 80, "set": {"ping_ms": null, "arp": false}},
+    {"hop": 0, "from_s": 50, "until_s": 80, "set": {"ping_ms": null}},
+    {"host": "100.64.12.1", "from_s": 50, "until_s": 80, "set": {"present": false}},
+    {"host": "1.1.1.1", "from_s": 50, "until_s": 80, "set": {"present": false}},
+    {"host": "8.8.8.8", "from_s": 50, "until_s": 80, "set": {"present": false}},
     {"wifi": {"connected": false, "rssi_dbm": -90}, "from_s": 50, "until_s": 78}
   ],
   "link_events": [
