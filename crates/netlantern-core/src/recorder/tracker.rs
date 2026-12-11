@@ -58,6 +58,8 @@ pub struct EpisodeTracker {
     long_ms: i64,
     slow_ms: [f64; 3],
     cfg: RecorderConfig,
+    /// When the last episode ended; a new one never starts before it.
+    last_ended: Option<i64>,
     /// Recent seconds from before the episode, for context and backdating.
     history: VecDeque<Second>,
     open: Option<Open>,
@@ -107,6 +109,7 @@ impl EpisodeTracker {
             long_ms: ms(cfg.long_episode),
             slow_ms: [cfg.router_slow_ms, cfg.isp_slow_ms, cfg.internet_slow_ms],
             cfg: cfg.clone(),
+            last_ended: None,
             history: VecDeque::new(),
             open: None,
         }
@@ -215,7 +218,10 @@ impl EpisodeTracker {
             })
             .min()
             .unwrap_or(at)
-            .min(at);
+            .min(at)
+            // The look-back may still hold the last episode's misses (the loss
+            // window can outlast the settle time): never reach back into it.
+            .max(self.last_ended.unwrap_or(i64::MIN));
         let seconds: Vec<Second> = self
             .history
             .iter()
@@ -245,6 +251,7 @@ impl EpisodeTracker {
         let Some(open) = self.open.take() else {
             return vec![];
         };
+        self.last_ended = Some(ended_at);
         let Open {
             started_at,
             mut seconds,
@@ -537,6 +544,41 @@ mod tests {
             }
         });
         assert_eq!(started(&out), 50_000);
+    }
+
+    #[test]
+    fn a_reopened_episode_never_starts_before_the_last_one_ended() {
+        // With a settle time (5 s) shorter than the loss window (10 s), the
+        // router misses at 20 s and 22 s close an episode at 28 s that ended
+        // at 23 s. A miss at 29 s degrades the router again, counting the old
+        // misses still in the window; the new episode must not be dated back
+        // into the old one.
+        let cfg = RecorderConfig {
+            settle: std::time::Duration::from_secs(5),
+            ..RecorderConfig::default()
+        };
+        let (_, out) = run_with(&cfg, 60, |s, x| {
+            if [20, 22, 29].contains(&s) {
+                x.router = Probe::NoAnswer;
+            }
+        });
+        let first_end = out
+            .iter()
+            .find_map(|o| match o {
+                TrackerOutput::Ended { ended_at, .. } => Some(*ended_at),
+                _ => None,
+            })
+            .expect("the first episode ended");
+        assert_eq!(first_end, 23_000);
+        let starts: Vec<i64> = out
+            .iter()
+            .filter_map(|o| match o {
+                TrackerOutput::Started { at } => Some(*at),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(starts.len(), 2, "{starts:?}");
+        assert!(starts[1] >= first_end, "reopened at {}", starts[1]);
     }
 
     #[test]
