@@ -1,0 +1,18 @@
+{
+  "name": "wifi-pc-disconnected",
+  "description": "This PC ends the Wi-Fi connection for ten seconds, then reconnects.",
+  "base": "wifi-cgnat",
+  "timeline": [
+    {"wifi": {"connected": false, "rssi_dbm": -90}, "from_s": 50, "until_s": 60},
+    {"ip": "192.168.1.1", "from_s": 50, "until_s": 60, "set": {"ping_ms": null, "arp": false}}
+  ],
+  "link_events": [
+    {"at_s": 50, "event": {"type": "wifi_disconnected", "reason": "this_pc_disconnected"}},
+    {"at_s": 60, "event": {"type": "wifi_connected"}}
+  ],
+  "sleep": null,
+  "run_s": 130,
+  "expect": [
+    {"at_s": 50, "kind": "outage", "culprit": "wifi_connection", "sub_cause": "this_pc_disconnected"}
+  ]
+}

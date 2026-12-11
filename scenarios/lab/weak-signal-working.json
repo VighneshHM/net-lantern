@@ -1,0 +1,12 @@
+{
+  "name": "weak-signal-working",
+  "description": "The Wi-Fi signal drops to -85 dBm for forty seconds while everything keeps answering; no episode may be stored.",
+  "base": "wifi-cgnat",
+  "timeline": [
+    {"wifi": {"connected": true, "rssi_dbm": -85}, "from_s": 50, "until_s": 90}
+  ],
+  "link_events": [],
+  "sleep": null,
+  "run_s": 130,
+  "expect": []
+}

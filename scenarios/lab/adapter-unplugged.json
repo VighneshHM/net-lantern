@@ -1,0 +1,17 @@
+{
+  "name": "adapter-unplugged",
+  "description": "The Ethernet adapter goes down for twenty seconds with no Wi-Fi event.",
+  "base": "ethernet-cgnat",
+  "timeline": [
+    {"interface": {"up": false}, "from_s": 50, "until_s": 70}
+  ],
+  "link_events": [
+    {"at_s": 50, "event": {"type": "interface_down"}},
+    {"at_s": 70, "event": {"type": "interface_up"}}
+  ],
+  "sleep": null,
+  "run_s": 130,
+  "expect": [
+    {"at_s": 50, "kind": "outage", "culprit": "adapter"}
+  ]
+}
