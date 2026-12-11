@@ -206,6 +206,11 @@ fn decide(input: &EpisodeInput<'_>, a: &Analysis<'_>) -> Verdict {
     let mut v = verdict(Culprit::NotSure, Confidence::High, vec![]);
     match lowest {
         Layer::Link => link_culprit(a, t, &mut v),
+        // A roam that lost traffic is the Wi-Fi connection (spec 5.1), though
+        // the link itself never went down.
+        Layer::Router if a.kind == EpisodeKind::Outage && roamed_near(a, t) => {
+            v.culprit = Culprit::WifiConnection;
+        }
         Layer::Router => v.culprit = Culprit::Router,
         Layer::Upstream => v.culprit = Culprit::ModemOrUpstream,
         Layer::Isp => v.culprit = Culprit::Isp,
@@ -264,6 +269,16 @@ fn is_wifi_event(e: &LinkEvent) -> bool {
             | LinkEvent::WifiConnected { .. }
             | LinkEvent::WifiRoamed { .. }
     )
+}
+
+/// Whether this PC roamed to another access point within the timing
+/// tolerance of `t`.
+pub(crate) fn roamed_near(a: &Analysis<'_>, t: i64) -> bool {
+    a.seconds
+        .iter()
+        .filter(|s| (s.at - t).abs() <= a.tolerance_ms)
+        .flat_map(|s| s.events.iter())
+        .any(|e| matches!(e, LinkEvent::WifiRoamed { .. }))
 }
 
 /// The link failed (or degraded) first, at `t`: this PC's adapter, or the
@@ -600,6 +615,32 @@ mod tests {
         assert_eq!(kind, EpisodeKind::Outage);
         assert_eq!(v.culprit, Culprit::InternetBeyond);
         assert!(v.missing.is_empty(), "{:?}", v.missing);
+    }
+
+    #[test]
+    fn a_roam_that_lost_traffic_is_the_wifi_connection() {
+        // The lab's roam-lost-traffic: this PC roams to another access point
+        // at 50 s and nothing answers for 3 s, while Wi-Fi stays connected.
+        let down = format!("{} {} {}", r("ok", 50), r("miss", 3), r("ok", 5));
+        let mut s = secs(&[("router", &down), ("isp", &down), ("internet", &down)]);
+        s[50].events.push(LinkEvent::WifiRoamed {
+            at: 50_100,
+            from: None,
+            to: None,
+        });
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::WifiConnection);
+        assert_eq!(v.sub_cause, None);
+        assert_eq!(v.evidence[0].at, 50_000);
+        assert_eq!(
+            texts(&v)[0],
+            "The Wi-Fi connection moved to another access point and traffic stopped."
+        );
+        never_your_pc(&v);
+        // The same loss with no roam is the router.
+        let s = secs(&[("router", &down), ("isp", &down), ("internet", &down)]);
+        assert_eq!(run(&s, true).1.culprit, Culprit::Router);
     }
 
     #[test]

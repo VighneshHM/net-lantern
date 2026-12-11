@@ -7,7 +7,7 @@ use super::config::RecorderConfig;
 use super::model::{
     Culprit, EpisodeKind, Evidence, Layer, LinkKind, Missing, Probe, Second, SubCause, Verdict,
 };
-use super::verdict::{analyse, culprit_layer, Analysis, EpisodeInput};
+use super::verdict::{analyse, culprit_layer, roamed_near, Analysis, EpisodeInput};
 
 /// The evidence lines for `verdict`, judged with the default recorder
 /// settings. `judge` builds the same lines with the episode's own settings.
@@ -133,6 +133,9 @@ fn first_line(
             }
             (true, Some(SubCause::AccessPointWentAway)) => {
                 "The Wi-Fi connection dropped: the access point went away.".into()
+            }
+            (true, None) if roamed_near(a, at) => {
+                "The Wi-Fi connection moved to another access point and traffic stopped.".into()
             }
             (true, None) => "The Wi-Fi connection dropped.".into(),
             (false, _) => match a.second_at(at).and_then(|s| s.link.rssi_dbm) {
