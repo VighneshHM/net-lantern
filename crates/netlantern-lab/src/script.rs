@@ -231,6 +231,10 @@ fn append(
         let mut item = item.clone();
         for field in shifted {
             if let Some(n) = item.get(*field).and_then(Value::as_u64) {
+                // A start of 0 is a whole-run condition and stays 0.
+                if n == 0 && *field != "until_s" {
+                    continue;
+                }
                 item[*field] = Value::from(n + shift_s);
             }
         }
@@ -343,6 +347,26 @@ mod tests {
         assert_eq!(t[1]["until_s"], 83);
         assert_eq!(t[1]["every_s"], 10);
         assert_eq!(out["link_events"][0]["at_s"], 53);
+    }
+
+    #[test]
+    fn a_whole_run_entry_is_not_shifted() {
+        let script = LabScript::parse(
+            "x.json",
+            &with(|v| {
+                v["timeline"] = serde_json::json!([
+                    {"ip": "192.168.1.1", "from_s": 0, "until_s": 60, "set": {}}
+                ]);
+                v["link_events"] = serde_json::json!([
+                    {"at_s": 0, "event": {"type": "wifi_connected", "bssid": "AA:BB:CC:00:00:02"}}
+                ]);
+            }),
+        )
+        .unwrap();
+        let out: Value = serde_json::from_str(&script.scenario_json("{}", 3)).unwrap();
+        assert_eq!(out["timeline"][0]["from_s"], 0);
+        assert_eq!(out["timeline"][0]["until_s"], 63);
+        assert_eq!(out["link_events"][0]["at_s"], 0);
     }
 
     #[test]
