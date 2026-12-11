@@ -1,0 +1,40 @@
+{
+  "name": "wifi-flapping",
+  "description": "The access point drops this PC for 3 s three times, 25 s apart.",
+  "base": "wifi-cgnat",
+  "timeline": [
+    {"wifi": {"connected": false, "rssi_dbm": -90}, "from_s": 50, "until_s": 53},
+    {"ip": "192.168.1.1", "from_s": 50, "until_s": 53, "set": {"ping_ms": null, "arp": false}},
+    {"hop": 0, "from_s": 50, "until_s": 53, "set": {"ping_ms": null}},
+    {"host": "100.64.12.1", "from_s": 50, "until_s": 53, "set": {"present": false}},
+    {"host": "1.1.1.1", "from_s": 50, "until_s": 53, "set": {"present": false}},
+    {"host": "8.8.8.8", "from_s": 50, "until_s": 53, "set": {"present": false}},
+    {"wifi": {"connected": false, "rssi_dbm": -90}, "from_s": 75, "until_s": 78},
+    {"ip": "192.168.1.1", "from_s": 75, "until_s": 78, "set": {"ping_ms": null, "arp": false}},
+    {"hop": 0, "from_s": 75, "until_s": 78, "set": {"ping_ms": null}},
+    {"host": "100.64.12.1", "from_s": 75, "until_s": 78, "set": {"present": false}},
+    {"host": "1.1.1.1", "from_s": 75, "until_s": 78, "set": {"present": false}},
+    {"host": "8.8.8.8", "from_s": 75, "until_s": 78, "set": {"present": false}},
+    {"wifi": {"connected": false, "rssi_dbm": -90}, "from_s": 100, "until_s": 103},
+    {"ip": "192.168.1.1", "from_s": 100, "until_s": 103, "set": {"ping_ms": null, "arp": false}},
+    {"hop": 0, "from_s": 100, "until_s": 103, "set": {"ping_ms": null}},
+    {"host": "100.64.12.1", "from_s": 100, "until_s": 103, "set": {"present": false}},
+    {"host": "1.1.1.1", "from_s": 100, "until_s": 103, "set": {"present": false}},
+    {"host": "8.8.8.8", "from_s": 100, "until_s": 103, "set": {"present": false}}
+  ],
+  "link_events": [
+    {"at_s": 50, "event": {"type": "wifi_disconnected", "reason": "access_point_went_away"}},
+    {"at_s": 53, "event": {"type": "wifi_connected"}},
+    {"at_s": 75, "event": {"type": "wifi_disconnected", "reason": "access_point_went_away"}},
+    {"at_s": 78, "event": {"type": "wifi_connected"}},
+    {"at_s": 100, "event": {"type": "wifi_disconnected", "reason": "access_point_went_away"}},
+    {"at_s": 103, "event": {"type": "wifi_connected"}}
+  ],
+  "sleep": null,
+  "run_s": 150,
+  "expect": [
+    {"at_s": 50, "kind": "outage", "culprit": "wifi_connection"},
+    {"at_s": 75, "kind": "outage", "culprit": "wifi_connection"},
+    {"at_s": 100, "kind": "outage", "culprit": "wifi_connection"}
+  ]
+}

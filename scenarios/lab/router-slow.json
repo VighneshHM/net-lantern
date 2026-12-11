@@ -1,0 +1,14 @@
+{
+  "name": "router-slow",
+  "description": "The router answers ping in 300 ms for 40 s while this PC stays on Ethernet.",
+  "base": "ethernet-cgnat",
+  "timeline": [
+    {"ip": "192.168.1.1", "from_s": 50, "until_s": 90, "set": {"ping_ms": 300}}
+  ],
+  "link_events": [],
+  "sleep": null,
+  "run_s": 130,
+  "expect": [
+    {"at_s": 50, "kind": "degradation", "culprit": "router"}
+  ]
+}
