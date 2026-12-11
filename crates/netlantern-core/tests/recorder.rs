@@ -1075,11 +1075,11 @@ async fn one_slow_dns_answer_is_no_episode_and_is_checked_again_at_once() {
     assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
     assert_eq!(started_events(&r.drain()), 0);
     // The first lookup from 30 s missed; the next follows on the next tick,
-    // then the normal 10 s cadence resumes.
+    // then the normal 2 s cadence resumes.
     let gaps = dns_gaps(&r, 30);
     assert!(gaps.len() >= 4, "{gaps:?}");
-    assert!(gaps[0] <= 2, "{gaps:?}");
-    assert!(gaps[1..].iter().all(|g| *g >= 9), "{gaps:?}");
+    assert_eq!(gaps[0], 1, "{gaps:?}");
+    assert!(gaps[1..].iter().all(|g| *g == 2), "{gaps:?}");
     r.stop().await;
 }
 
@@ -1092,7 +1092,7 @@ async fn two_missed_dns_lookups_in_a_row_are_a_dns_episode() {
     r.run_until(45).await;
     // While it fails, DNS is checked every tick.
     assert!(
-        dns_gaps(&r, 36).iter().all(|g| *g <= 2),
+        dns_gaps(&r, 36).iter().all(|g| *g == 1),
         "{:?}",
         dns_gaps(&r, 36)
     );
@@ -1102,11 +1102,11 @@ async fn two_missed_dns_lookups_in_a_row_are_a_dns_episode() {
     assert_eq!(e.kind, EpisodeKind::Outage);
     assert_eq!(e.verdict.culprit, Culprit::Dns);
     let (start, end) = (r.rel(e.started_at), r.rel(e.ended_at));
-    assert!((30_000..=42_000).contains(&start), "started at {start}");
+    assert!((30_000..=33_000).contains(&start), "started at {start}");
     assert!((45_000..=48_000).contains(&end), "ended at {end}");
     // Back to the normal cadence once it answers.
     let gaps = dns_gaps(&r, 60);
-    assert!(!gaps.is_empty() && gaps.iter().all(|g| *g >= 9), "{gaps:?}");
+    assert!(!gaps.is_empty() && gaps.iter().all(|g| *g == 2), "{gaps:?}");
     r.stop().await;
 }
 
