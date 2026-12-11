@@ -90,6 +90,16 @@ Off until you say yes. The Dashboard asks once, "Check for new versions?", and S
 
 Windows hides Wi-Fi names and nearby networks from apps that lack location permission. If Diagnose says it needs location permission, open Windows Settings > Privacy & security > Location, turn on Location services and "Let desktop apps access your location", then refresh. Without it everything else still works and the link layer still passes.
 
+## Accuracy
+
+The recorder's verdicts are tested against a simulated fault lab: 26 scripted faults (each layer failing, flapping and degraded lines, healthy lines that must stay quiet), each run with timing jitter. Last run: 780 runs (26 scripts, 30 runs each), 100.0% correct (780/780), 0 wrong ISP-side verdicts. To reproduce it:
+
+```
+cargo run -p xtask -- recorder-bench --runs 30
+```
+
+Measured on real networks: not yet measured. The cases to run are in [docs/lab/runbook.md](docs/lab/runbook.md); results are logged in `docs/lab/results.md` and totalled with `cargo run -p xtask -- lab-tally`.
+
 ## Phone access
 
 In Settings, **Allow phone access** shows a link and a QR code for your phone, which must be on the same Wi-Fi. It works only when Windows marks the network as **Private**: on a Public network, phone access stays off. The first time you turn it on, Windows shows a one-time firewall prompt (it needs an administrator's approval once) so your phone can reach the laptop. The link carries a token, so another device on the network cannot open the dashboard without it. Turning phone access off ends the phone's session.

@@ -110,7 +110,7 @@ Net Lantern already runs on the PC, already diagnoses layer by layer (v1 spec 6.
 | Router | Ping to the gateway; ARP resolve as a fallback when ping is blocked | Every 1 s |
 | ISP | Ping to every private hop between the router and the ISP (if any) and to the ISP's first hop (the first public or 100.64.0.0/10 address), found by a TTL-limited trace; re-traced when the route changes or a hop stops answering for a long time | Every 1 s |
 | Internet | Ping to 1.1.1.1 and 8.8.8.8 in turn, TCP 443 when ping is blocked (as v1) | Every 1 s |
-| DNS | Resolve a known name through the system resolver; on failure, also through 1.1.1.1 (as v1 6.6) | Every 10 s, and immediately when the internet layer recovers |
+| DNS | Resolve a known name through the system resolver; on failure, also through 1.1.1.1 (as v1 6.6) | Every 2 s (10 s in 8a; changed in 8b, see 13), and immediately when the internet layer recovers |
 | Sign-in page | The v1 captive-portal probe | When the internet layer fails while the router is fine, and at each network change |
 
 Wi-Fi radio scans (`wifi_scan`) stay on demand only (v1 6.7), because a scan disturbs the connection and would show up as a fault.
@@ -128,7 +128,7 @@ Wi-Fi radio scans (`wifi_scan`) stay on demand only (v1 6.7), because a scan dis
 - **The wider internet:** the router and the ISP hop answered, but the internet targets did not.
 - **DNS:** everything answered, but name lookups failed.
 - **Sign-in page:** the captive-portal probe matched.
-- **Not sure:** the evidence is mixed or a probe was missing (for example, the PC was asleep for part of it). The report states what was missing.
+- **Not sure:** a probe was missing (for example, the PC was asleep for part of it). The report states what was missing. (Mixed evidence no longer gives "not sure": changed in 8b, see 13.)
 
 **Degradations** use the same rule with thresholds instead of failures: the culprit is the lowest layer whose loss or latency crossed its threshold first. Loss at the internet targets with a clean router and ISP hop is "wider internet". Loss at the ISP hop with a clean router is "ISP" (with the rate-limiting caveat in 6.1). Degradations are listed separately from outages everywhere. Headline outage numbers and ISP credit summaries count outages only *(Claude's call)*.
 
@@ -339,7 +339,7 @@ Written at the 8a checkpoint. The values below are copied from `RecorderConfig::
 | `tick` | 1 s | Probe round interval |
 | `probe_timeout` | 800 ms | Per-probe timeout, so a round fits in the tick |
 | `rssi_every` | 2 s | Wi-Fi signal read (`wifi_current`, never a scan) |
-| `dns_every` | 10 s | DNS probe: one lookup sent straight to the interface's first DNS server (see 12.6). After a missed lookup the next one runs on the next tick, and the layer fails only on `misses_to_fail` misses in a row |
+| `dns_every` | 2 s (10 s in 8a; changed in 8b, see 13) | DNS probe: one lookup sent straight to the interface's first DNS server (see 12.6). After a missed lookup the next one runs on the next tick, and the layer fails only on `misses_to_fail` misses in a row |
 | `settle` | 10 s | All-good time that closes an episode |
 | `tolerance` | 1500 ms | Probe phase tolerance when picking the first failing layer |
 | `ring` | 600 s | In-memory ring of seconds |
@@ -387,8 +387,49 @@ The recorder publishes three event kinds on the bus: `recorder.episode_started`,
 ### 12.6 Deviations from 5.1
 
 - **DNS probe.** It sends one lookup straight to the interface's first DNS server, not through the system resolver, and there is no second lookup through 1.1.1.1 on failure. An interface with no DNS server leaves the layer unprobed.
-- **DNS failure needs two misses in a row.** One slow answer (a cold cache, a busy resolver) is no outage. After a miss the next lookup runs on the next tick rather than after `dns_every`, so a real DNS outage is still seen within about 2 s; once lookups answer again the normal 10 s cadence resumes.
+- **DNS failure needs two misses in a row.** One slow answer (a cold cache, a busy resolver) is no outage. After a miss the next lookup runs on the next tick rather than after `dns_every`, so a real DNS outage is still seen within about 2 s; once lookups answer again the normal 2 s cadence resumes (changed in 8b, see 13).
 - **After-context.** 5.1 says the 1-second data from 2 minutes before to 2 minutes after an episode is saved. The engine stores about 120 s before the start, but after the recovery only the roughly 10 s settle tail.
 - **ISP and upstream hops only count once the internet fails.** An ISP or private upstream hop that stops answering pings, or loses or slows replies, while the internet targets still answer opens and holds no episode: ISP edge routers rate-limit ICMP to themselves, and a double-NAT modem that is removed, or a full-tunnel VPN that comes up, leaves a stale hop that goes silent. Such a hop is kept in the stored seconds as evidence, and its failure counts once the internet stops answering too, unless the internet went on answering for longer than the timing tolerance after the hop went quiet (then the silence predates the outage). Cost: a pure ISP-hop outage with the internet still working is not recorded.
 - **Waking from sleep.** For up to `wake_grace` after a sleep, until the link is back, seconds with no link are not recorded and disconnect events are dropped, so a Wi-Fi that is still reassociating is not stored as a dropped connection. Cost: a genuine drop right at wake is missed for up to 20 s.
 - **A network gone for long.** Past `disconnected_hold` (10 min) the open episode is judged over what was seen and stored, never dropped, with `ended_at` at the last recorded second.
+
+## 13. Phase 8b record (the fault lab)
+
+### 13.1 What was built
+
+- **The lab.** `netlantern-lab` runs fault scripts against the simulated network and the real recorder engine, with timing jitter (a random probe phase and a 0 to 4 s shift of the fault times), and scores each run against the script's expectations (culprit, sub-cause and a start-time window).
+- **Scripts.** 26 scripts in `scenarios/lab/` on 4 bases in `scenarios/lab/base/` (wifi-cgnat, ethernet-cgnat, double-nat, silent-isp): 15 from the first batch (each layer failing, healthy lines that must stay quiet) and 11 from the second (flapping, degraded, sequential and sleep-interrupted faults).
+- **Bench command.** `cargo run -p xtask -- recorder-bench --runs 30` (options: `--seed`, `--script`, `--dir`). This deviates from the plan's `cargo xtask`: the repository has no cargo alias for it, so the command is run through `cargo run -p xtask --`, which starts the lab in a release-mode child process.
+- **CI.** The `check` job runs `cargo run -p xtask -- recorder-bench --runs 5 --seed 1` after `cargo test`.
+- **Real hardware.** `docs/lab/runbook.md` (cases R0 to R11), `docs/lab/results.md` (the log) and `cargo run -p xtask -- lab-tally`, which totals the log and checks the section 7 target (at least 30 runs, at least 90% correct, 0 wrong ISP-side verdicts).
+
+### 13.2 Result
+
+`cargo run -p xtask -- recorder-bench --runs 30` (seed 1): 26 scripts, 780 runs, **100.0% correct (780/780)**, **0 wrong ISP-side verdicts**, a fully diagonal confusion matrix. Real-network accuracy has not been measured yet; that is the author's runbook (see `docs/checkpoints/phase-8b.md`).
+
+Before the fixes the first batch scored 94.4% (425/450, all 25 failures in `dns-down`) and the full set 69.1% (539/780). Every failure turned out to be the engine (or, once, a default) disagreeing with this spec, and each was fixed test-first; no timing window or expectation was loosened.
+
+**Expectations set to `not_sure`:** only `sleep-mid-episode`. A PC asleep through part of an outage leaves probes missing, so "not sure (asleep)" is the correct verdict by 5.1, and the episode must be cut at the sleep rather than reported as a ten-minute outage. No other script expects `not_sure`.
+
+### 13.3 Engine changes made in 8b
+
+**These change recorded 8a behaviour and need the author's sign-off.** Each was exposed by a lab script, written down as a failing test and then fixed.
+
+1. **`dns_every` default 10 s to 2 s** (`0dcca60`). Exposed by `dns-down`: 25 of 30 runs started the episode 6 to 10 s after the fault, because a DNS outage was first seen by the next lookup. With a 10 s cadence, DNS outage starts are stamped up to 10 s late (against 7's 3 s detection target) and a DNS outage shorter than the gap between lookups can be missed entirely (against 5.1's "a 3-second drop is an episode"). Cost: one UDP lookup to the interface's first DNS server every 2 s instead of every 10 s. The two-misses rule and retry-on-next-tick are unchanged. **The 8a footprint (0.18% CPU, 29 MB, 12.4) was measured at the 10 s cadence and has not been re-measured.** Alternatives not taken: keep 10 s and make the lab's scoring window cadence-aware for DNS, or backdate a DNS episode's start to the last good lookup (which contradicts 5.1's "first failed probe"). Reverting is one commit.
+2. **The mixed-evidence "not sure" is gone** (`1f27cac`). Exposed by `isp-then-router` and `router-then-wifi`. When a lower layer failed later than a higher one, 8a answered "not sure". The verdict now names the lowest layer whose failure is no later than the earliest higher-layer failure plus the tolerance, which is what 5.1 says ("the lowest layer that failed, at or before the moment the layers above it failed"). `Missing::MixedEvidence` is no longer produced: the variant and its evidence line (`evidence.rs`) are dead code. One 8a test that pinned the old rule was rewritten to expect `internet_beyond`. "Not sure" remains for missing probes and sleep.
+3. **Roam rule** (`db9b6a2`). Exposed by `roam-lost-traffic`. A router outage that starts with a Wi-Fi roam (a `WifiRoamed` event within the tolerance of the router's failure) is blamed on the Wi-Fi connection, with no sub-cause, as 5.1 lists "a roam that lost traffic" under Wi-Fi connection. The evidence line reads "The Wi-Fi connection moved to another access point and traffic stopped."
+4. **Episode close** (`f74b59f`). Exposed by `router-flapping`. An episode now also closes once the first second after the last raw fault is at least the settle time old and no layer is failed, so it closes 10 s after the real recovery instead of about 20 s (the loss window no longer re-counts the episode's own misses). Flapping drops 17 s apart are separate episodes instead of one 63 s outage. 12.6's "roughly 10 s settle tail" after-context is now accurate. Two 8a tests that pinned the close at recovery plus 18 s were updated; `ended_at` is unchanged.
+5. **Degradation dating** (`5611585`, then `b688455`). Exposed by `router-slow`, `internet-slow`, `internet-lossy` and `isp-lossy`. A degradation started at the second its threshold was crossed (the fifth slow second, or the second miss), 3 to 5 s after the trouble began. It now starts at its first slow or missed probe, as outages already did. ISP and upstream hop misses (or slow replies) from seconds when the internet answered in time are ignored when dating, mirroring 12.6's rule for rate-limited hops, so a rate-limited ISP ping cannot turn an internet degradation into an ISP verdict (found in review; test `a_rate_limited_isp_ping_while_the_internet_answered_does_not_date_an_isp_degradation`).
+6. **Sleep check** (`e17a684`, `runner.rs`). Exposed by `sleep-mid-episode` (1 of 30 runs). A sleep that begins while a tick is waiting on probes finishes the tick after waking, so the next tick saw only a short gap and the sleep went undetected, leaving a ten-minute router episode. A tick that itself lasts longer than `sleep_gap` is now measured from the tick's start, so the episode is still cut as asleep.
+7. **Reopen clamp** (`4e62cb4`). Found in review. When the settle time is shorter than the loss window, a reopened episode could be dated to misses that belonged to the previous, closed episode. A reopened episode never starts before the previous one ended.
+
+The scripts also silence everything past a dead router (the ISP hop and the internet hosts) while the router is down, as a real dead router would; `wifi-ap-went-away`, `wifi-pc-disconnected` and `router-down` were changed the same way for the R6 runbook rule (`97b9862`).
+
+**Spec text edited for consistency:** 5.1 (DNS cadence, the "not sure" bullet) and 12.1 (`dns_every`) and 12.6 (DNS cadence), each marked "changed in 8b, see 13".
+
+### 13.4 Known follow-ups (minor, not fixed)
+
+- The sleep check can misfire on a slow store write (a tick over 5 s); the error is in the safe direction (an episode cut as asleep).
+- The roam evidence wording is not accurate when the link truly dropped as well.
+- `Missing::MixedEvidence` is a dead variant and can be removed.
+- The lab's simulator `http_get` ignores an interface being down, and applies the portal override to LAN `http_get` calls too.
