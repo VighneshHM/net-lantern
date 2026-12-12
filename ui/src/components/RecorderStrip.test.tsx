@@ -76,4 +76,22 @@ describe("RecorderStrip", () => {
     expect(screen.getByText("Router or modem")).toBeInTheDocument();
     expect(screen.getByText("Not recorded")).toBeInTheDocument();
   });
+
+  it("draws an episode that started 10 s ago inside the strip", () => {
+    const { container } = renderWithProviders(
+      <RecorderStrip
+        episodes={[]}
+        open={now - 10_000}
+        coverage={[window]}
+        window={window}
+        now={now}
+      />,
+    );
+    const rect = screen.getByLabelText(/^Problem now, started 17:59/).querySelector("rect")!;
+    const x = Number(rect.getAttribute("x"));
+    const width = Number(rect.getAttribute("width"));
+    expect(width).toBeGreaterThanOrEqual(3);
+    expect(x + width).toBeLessThanOrEqual(1000);
+    expect(container.querySelector("svg")).toBeTruthy();
+  });
 });

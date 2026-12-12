@@ -127,13 +127,19 @@ describe("Recorder", () => {
 
     r["GET /api/recorder"] = [
       200,
-      recStatus({ open_episode_started_at: new Date(2026, 11, 12, 9, 30).getTime() }),
+      recStatus({ open_episode_started_at: Date.now() - 5_000 }),
     ];
     const ws = FakeSocket.instances[0];
     act(() => {
       ws.receive(1, "hello");
       ws.receive(2, "recorder.episode_started", { at: 1 });
     });
-    expect(await screen.findByText(/Problem now, started 09:30/)).toBeInTheDocument();
+    expect(await screen.findByText(/Problem now, started/)).toBeInTheDocument();
+    // The strip shows it too, inside the bar, though it began within the last minute.
+    const rect = screen.getByLabelText(/^Problem now, started/).querySelector("rect")!;
+    expect(Number(rect.getAttribute("x")) + Number(rect.getAttribute("width"))).toBeLessThanOrEqual(
+      1000,
+    );
+    expect(Number(rect.getAttribute("width"))).toBeGreaterThanOrEqual(3);
   });
 });

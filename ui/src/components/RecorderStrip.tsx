@@ -140,11 +140,13 @@ export function RecorderStrip({
           />
         ))}
         {segments(episodes, open, window, now).map((seg) => {
+          // At least 3 units wide, and never pushed past the right edge.
+          const width = Math.max(x(seg.end) - x(seg.start), 3);
           const rect = (
             <rect
-              x={x(seg.start)}
+              x={Math.min(x(seg.start), W - width)}
               y={0}
-              width={Math.max(x(seg.end) - x(seg.start), 3)}
+              width={width}
               height={H}
               fill={GROUP_COLOUR[seg.group]}
               fillOpacity={seg.kind === "degradation" ? 0.45 : 1}

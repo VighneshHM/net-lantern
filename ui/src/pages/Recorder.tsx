@@ -33,6 +33,15 @@ export function Recorder() {
   const window = useMemo(() => ({ start: query.from, end: query.to }), [query]);
 
   const status = useRecorderStatus();
+  const open = status.data?.open_episode_started_at ?? null;
+  // The query stays minute-rounded, but the strip reaches at least the open
+  // episode's start (plus a few seconds), so a problem that began in the last
+  // minute, or since the last clock tick, is drawn as soon as the status says so.
+  const stripEnd = Math.max(to, now, open === null ? 0 : open + 5_000);
+  const stripWindow = useMemo(
+    () => ({ start: window.start, end: stripEnd }),
+    [window.start, stripEnd],
+  );
   const episodes = useEpisodes(query);
   const coverage = useCoverage(query);
 
@@ -78,10 +87,10 @@ export function Recorder() {
         <>
           <RecorderStrip
             episodes={episodes.data ?? []}
-            open={status.data?.open_episode_started_at ?? null}
+            open={open}
             coverage={coverage.data ?? []}
-            window={window}
-            now={to}
+            window={stripWindow}
+            now={stripEnd}
           />
           <RecorderTotals totals={sums} />
           <EpisodeList episodes={episodes.data ?? []} now={to} period={period} />
