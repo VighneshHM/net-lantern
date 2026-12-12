@@ -8,6 +8,7 @@ import { Alerts } from "./pages/Alerts";
 import { Dashboard } from "./pages/Dashboard";
 import { Diagnose } from "./pages/Diagnose";
 import { Devices } from "./pages/Devices";
+import { Recorder } from "./pages/Recorder";
 import { NeedsLaunch } from "./pages/NeedsLaunch";
 
 const NetworkMap = lazy(() => import("./pages/NetworkMap"));
@@ -19,6 +20,11 @@ export function AppRoutes() {
     <Routes>
       <Route element={<Shell />}>
         <Route index element={<Dashboard />} />
+        <Route path="recorder" element={<Recorder />} />
+        <Route
+          path="recorder/:episodeId"
+          element={<h1 className="m-0 text-2xl font-bold">Episode</h1>}
+        />
         <Route path="devices" element={<Devices />} />
         <Route
           path="map"

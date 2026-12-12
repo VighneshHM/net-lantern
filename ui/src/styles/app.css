@@ -15,6 +15,11 @@
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
+  --color-rec-link: var(--rec-link);
+  --color-rec-home: var(--rec-home);
+  --color-rec-isp: var(--rec-isp);
+  --color-rec-service: var(--rec-service);
+  --color-rec-unknown: var(--rec-unknown);
   --font-sans: "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 }

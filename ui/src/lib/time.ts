@@ -9,3 +9,18 @@ export function formatAgo(ms: number, now: number): string {
   const d = Math.floor(h / 24);
   return `${d} ${d === 1 ? "day" : "days"} ago`;
 }
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** Local 24-hour clock time, "14:02". */
+export function clockTime(ms: number): string {
+  const d = new Date(ms);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** `clockTime`, with the day ("12 Dec, 14:02") when `ms` is not on the same local day as `now`. */
+export function clockTimeWithDay(ms: number, now: number): string {
+  if (new Date(ms).toDateString() === new Date(now).toDateString()) return clockTime(ms);
+  const day = new Date(ms).toLocaleDateString([], { day: "numeric", month: "short" });
+  return `${day}, ${clockTime(ms)}`;
+}
