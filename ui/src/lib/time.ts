@@ -24,3 +24,8 @@ export function clockTimeWithDay(ms: number, now: number): string {
   const day = new Date(ms).toLocaleDateString([], { day: "numeric", month: "short" });
   return `${day}, ${clockTime(ms)}`;
 }
+
+/** Local 24-hour clock time with seconds, "14:02:09". */
+export function clockTimeSeconds(ms: number): string {
+  return `${clockTime(ms)}:${pad(new Date(ms).getSeconds())}`;
+}

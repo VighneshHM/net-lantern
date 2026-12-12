@@ -167,8 +167,9 @@ export function useCoverage(range: RecorderRange) {
 }
 
 /** One stored episode with its seconds; `null` when it is not stored (404). */
-export function useEpisode(id: number) {
+export function useEpisode(id: number, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ["recorder", "episode", id],
     queryFn: async () => {
       const res = await apiFetch<EpisodeDetail>(`/api/recorder/episodes/${id}`);

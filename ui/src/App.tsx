@@ -3,6 +3,7 @@ import { BrowserRouter, Route, Routes } from "react-router";
 import { extensionPages } from "@netlantern/extensions";
 import { useLiveEvents } from "./api/events";
 import { ensureSession } from "./api/session";
+import { EpisodeDetails } from "./components/EpisodeDetails";
 import { Shell } from "./components/Shell";
 import { Alerts } from "./pages/Alerts";
 import { Dashboard } from "./pages/Dashboard";
@@ -21,10 +22,7 @@ export function AppRoutes() {
       <Route element={<Shell />}>
         <Route index element={<Dashboard />} />
         <Route path="recorder" element={<Recorder />} />
-        <Route
-          path="recorder/:episodeId"
-          element={<h1 className="m-0 text-2xl font-bold">Episode</h1>}
-        />
+        <Route path="recorder/:episodeId" element={<EpisodeDetails />} />
         <Route path="devices" element={<Devices />} />
         <Route
           path="map"
