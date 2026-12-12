@@ -260,6 +260,39 @@ fn recorder_bench(args: &[String]) -> ! {
     std::process::exit(status.code().unwrap_or(1));
 }
 
+/// Record a day of real verdicts from the lab scripts into the demo fixture.
+fn demo_day() -> ! {
+    let rel = "crates/netlantern/demo/demo-day.json";
+    let out = repo_root().join(rel);
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir)
+            .unwrap_or_else(|e| fail(&format!("cannot create {}: {e}", dir.display())));
+    }
+    let output = std::process::Command::new("cargo")
+        .args([
+            "run",
+            "--release",
+            "-q",
+            "-p",
+            "netlantern-lab",
+            "--",
+            "demo-day",
+            "--out",
+        ])
+        .arg(&out)
+        .output()
+        .unwrap_or_else(|e| fail(&format!("cannot run cargo: {e}")));
+    if !output.status.success() {
+        eprint!("{}", String::from_utf8_lossy(&output.stderr));
+        std::process::exit(output.status.code().unwrap_or(1));
+    }
+    // The lab prints the absolute path; show the repo-relative one.
+    let text = String::from_utf8_lossy(&output.stdout);
+    let count = text.rsplit('(').next().unwrap_or("").trim();
+    println!("wrote {rel} ({count}");
+    std::process::exit(0);
+}
+
 /// Totals read from `docs/lab/results.md`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Tally {
@@ -407,10 +440,11 @@ fn main() {
             }
         }
         [cmd, rest @ ..] if cmd == "recorder-bench" => recorder_bench(rest),
+        [cmd] if cmd == "demo-day" => demo_day(),
         [cmd, rest @ ..] if cmd == "lab-tally" => lab_tally(rest),
         _ => {
             eprintln!(
-                "usage: cargo run -p xtask -- oui <path/to/oui.csv> | version | check-version <tag> | release-notes <version> | recorder-bench [args...] | lab-tally [results.md]"
+                "usage: cargo run -p xtask -- oui <path/to/oui.csv> | version | check-version <tag> | release-notes <version> | recorder-bench [args...] | demo-day | lab-tally [results.md]"
             );
             std::process::exit(2);
         }

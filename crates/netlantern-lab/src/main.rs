@@ -4,11 +4,41 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use netlantern_lab::bench::{bench, BenchOptions};
-use netlantern_lab::LabError;
+use netlantern_lab::{demo_day, LabError};
+
+const LAB_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios/lab");
+
+/// `demo-day --out PATH`: the path to write the demo fixture to.
+fn demo_day_out(args: &[String]) -> Result<Option<PathBuf>, LabError> {
+    if args.first().map(String::as_str) != Some("demo-day") {
+        return Ok(None);
+    }
+    match &args[1..] {
+        [flag, path] if flag == "--out" => Ok(Some(PathBuf::from(path))),
+        _ => Err(LabError::Usage(
+            "usage: netlantern-lab demo-day --out PATH".to_string(),
+        )),
+    }
+}
+
+fn write_demo_day(out: &std::path::Path) -> Result<String, LabError> {
+    let day = demo_day(std::path::Path::new(LAB_DIR))?;
+    let json = serde_json::to_string(&day)
+        .map_err(|e| LabError::Usage(format!("cannot serialize the demo day: {e}")))?;
+    std::fs::write(out, json).map_err(|source| LabError::Io {
+        path: out.display().to_string(),
+        source,
+    })?;
+    Ok(format!(
+        "wrote {} ({} episodes)",
+        out.display(),
+        day.episodes.len()
+    ))
+}
 
 fn parse_args(args: &[String]) -> Result<BenchOptions, LabError> {
     let mut o = BenchOptions {
-        dir: PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios/lab")),
+        dir: PathBuf::from(LAB_DIR),
         runs: 20,
         seed: 1,
         filter: None,
@@ -48,6 +78,17 @@ fn parse_args(args: &[String]) -> Result<BenchOptions, LabError> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    match demo_day_out(&args).and_then(|out| out.map(|p| write_demo_day(&p)).transpose()) {
+        Ok(Some(line)) => {
+            println!("{line}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    }
     match parse_args(&args).and_then(|o| bench(&o)) {
         Ok(report) => {
             print!("{}", report.render());
@@ -87,6 +128,16 @@ mod tests {
             (o.runs, o.seed, o.filter.as_deref()),
             (5, 9, Some("router"))
         );
+    }
+
+    #[test]
+    fn demo_day_takes_an_out_path() {
+        assert_eq!(demo_day_out(&args(&["--runs", "2"])).unwrap(), None);
+        assert_eq!(
+            demo_day_out(&args(&["demo-day", "--out", "x.json"])).unwrap(),
+            Some(PathBuf::from("x.json"))
+        );
+        assert!(demo_day_out(&args(&["demo-day"])).is_err());
     }
 
     #[test]
