@@ -384,6 +384,7 @@ impl Inner {
                 _ = stopped.changed() => break,
                 _ = interval.tick() => {}
             }
+            let began = self.clock.now_ms();
             let outcome = {
                 let tick = AssertUnwindSafe(self.tick(&mut st)).catch_unwind();
                 tokio::pin!(tick);
@@ -406,8 +407,20 @@ impl Inner {
                 Some(Ok(())) => {}
             }
             // The sleep check measures from here, so a slow tick never looks
-            // like a sleep.
-            st.last_tick_end = Some(self.clock.now_ms());
+            // like a sleep. A tick's probes are cut off at the probe timeout,
+            // so a tick that took longer than a sleep gap most likely slept
+            // part-way through (its probes were out when the PC went to
+            // sleep): then it measures from the tick's start, so the next
+            // tick still sees the gap. The tick also awaits the store
+            // (handle, aggregate, prune), which has no such cut-off, so a
+            // store stall past the sleep gap is read as a sleep too: the safe
+            // direction, as the episode is then cut as "not sure".
+            let ended = self.clock.now_ms();
+            st.last_tick_end = Some(if ended.saturating_sub(began) > ms(self.cfg.sleep_gap) {
+                began
+            } else {
+                ended
+            });
         }
         self.discard_open(&st);
         st.stop_trace();

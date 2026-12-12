@@ -1,0 +1,15 @@
+{
+  "name": "wider-internet-down",
+  "description": "The internet targets stop answering while the router and the ISP hop still answer.",
+  "base": "wifi-cgnat",
+  "timeline": [
+    {"host": "1.1.1.1", "from_s": 50, "until_s": 80, "set": {"present": false}},
+    {"host": "8.8.8.8", "from_s": 50, "until_s": 80, "set": {"present": false}}
+  ],
+  "link_events": [],
+  "sleep": null,
+  "run_s": 130,
+  "expect": [
+    {"at_s": 50, "kind": "outage", "culprit": "wider_internet"}
+  ]
+}

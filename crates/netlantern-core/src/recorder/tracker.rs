@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use netlantern_platform::LinkEvent;
 
-use super::assess::{first_miss_at, Assessment};
+use super::assess::{first_degraded_at, first_miss_at, Assessment};
 use super::config::{ms, RecorderConfig};
 use super::model::{Layer, LayerState, Probe, Second};
 
@@ -15,8 +15,8 @@ use super::model::{Layer, LayerState, Probe, Second};
 /// layer, a disconnect or link-down, a disconnected link, or a probe slower
 /// than the layer's threshold). It does not depend on the loss window that
 /// keeps a layer Degraded afterwards. The episode itself only closes after the
-/// settle time of clean assessment, so this output arrives later than
-/// `ended_at`. For a gap cut, `ended_at` is the last pushed second; `gap`
+/// settle time (of clean assessment, or of no raw fault with no layer
+/// failed), so this output arrives later than `ended_at`. For a gap cut, `ended_at` is the last pushed second; `gap`
 /// ignores its argument.
 ///
 /// `Ended.seconds` runs from the context before the start to `ended_at`; the
@@ -57,6 +57,9 @@ pub struct EpisodeTracker {
     settle_ms: i64,
     long_ms: i64,
     slow_ms: [f64; 3],
+    cfg: RecorderConfig,
+    /// When the last episode ended; a new one never starts before it.
+    last_ended: Option<i64>,
     /// Recent seconds from before the episode, for context and backdating.
     history: VecDeque<Second>,
     open: Option<Open>,
@@ -105,6 +108,8 @@ impl EpisodeTracker {
             settle_ms: ms(cfg.settle),
             long_ms: ms(cfg.long_episode),
             slow_ms: [cfg.router_slow_ms, cfg.isp_slow_ms, cfg.internet_slow_ms],
+            cfg: cfg.clone(),
+            last_ended: None,
             history: VecDeque::new(),
             open: None,
         }
@@ -142,13 +147,19 @@ impl EpisodeTracker {
             open.seconds.drain(head..head + drop);
         }
 
-        match open.good_since {
-            Some(good) if at - good >= self.settle_ms => {
-                let ended_at = open.recovery_at.unwrap_or(good);
-                self.close(ended_at, false)
-            }
-            _ => vec![],
+        // Settled once every layer has been assessed fine for the settle
+        // time, or once every probe has passed for it with no layer failed:
+        // a layer the loss window still holds degraded with no raw fault
+        // left is only counting the episode's own misses again.
+        let settled = |since: Option<i64>| since.is_some_and(|t| at - t >= self.settle_ms);
+        let failed = assessment
+            .faults()
+            .any(|(_, state)| state == LayerState::Failed);
+        if settled(open.good_since) || (!failed && settled(open.recovery_at)) {
+            let ended_at = open.recovery_at.or(open.good_since).unwrap_or(at);
+            return self.close(ended_at, false);
         }
+        vec![]
     }
 
     /// The runner saw a clock gap (sleep, hibernate): any open episode ends
@@ -197,12 +208,20 @@ impl EpisodeTracker {
             return vec![];
         }
         let window = self.history.make_contiguous();
+        // Backdated to the first missed probe of a failure, or the first
+        // slow or missed probe of a degradation.
         let started_at = assessment
             .faults()
-            .filter(|(_, st)| *st == LayerState::Failed)
-            .filter_map(|(layer, _)| first_miss_at(window, layer))
+            .filter_map(|(layer, st)| match st {
+                LayerState::Failed => first_miss_at(window, layer),
+                _ => first_degraded_at(window, layer, &self.cfg),
+            })
             .min()
-            .unwrap_or(at);
+            .unwrap_or(at)
+            .min(at)
+            // The look-back may still hold the last episode's misses (the loss
+            // window can outlast the settle time): never reach back into it.
+            .max(self.last_ended.unwrap_or(i64::MIN));
         let seconds: Vec<Second> = self
             .history
             .iter()
@@ -232,6 +251,7 @@ impl EpisodeTracker {
         let Some(open) = self.open.take() else {
             return vec![];
         };
+        self.last_ended = Some(ended_at);
         let Open {
             started_at,
             mut seconds,
@@ -311,8 +331,9 @@ mod tests {
     #[test]
     fn episode_opens_at_the_first_failure_and_closes_after_10_good_seconds() {
         // Router down for seconds 200..=204, recovering at 205. The loss rule
-        // keeps the layer degraded until 213, so the episode closes at 223,
-        // but ended_at is the real recovery.
+        // keeps the layer degraded until 213, but that only counts the same
+        // misses again: the episode closes 10 s after the real recovery, at
+        // 215, and ended_at is that recovery.
         let (t, out) = run(240, |s| (200..205).contains(&s));
         assert!(!t.is_open());
         assert_eq!(out.len(), 2);
@@ -338,11 +359,12 @@ mod tests {
 
     #[test]
     fn it_stays_open_until_10_good_seconds_have_passed() {
-        // Good from 213 on: still open after 222, closed at 223.
-        let (t, out) = run(223, |s| (200..205).contains(&s));
+        // Every probe answers from 205 on: still open after 214, closed at
+        // 215.
+        let (t, out) = run(215, |s| (200..205).contains(&s));
         assert!(t.is_open());
         assert_eq!(out.len(), 1);
-        let (t, out) = run(224, |s| (200..205).contains(&s));
+        let (t, out) = run(216, |s| (200..205).contains(&s));
         assert!(!t.is_open());
         assert_eq!(out.len(), 2);
     }
@@ -416,6 +438,38 @@ mod tests {
     }
 
     #[test]
+    fn router_drops_17_s_apart_are_one_episode_each() {
+        // The lab's router-flapping: the router misses 50-52, 70-72, 90-92
+        // and 110-112. Every probe answers for 17 s between the drops, longer
+        // than the settle time, although the loss window still counts each
+        // drop's own misses for 10 s after it.
+        let drops = [50..53, 70..73, 90..93, 110..113];
+        let (t, out) = run(160, |s| drops.iter().any(|r| r.contains(&s)));
+        assert!(!t.is_open());
+        assert_eq!(counts(&out), (4, 4));
+        let spans: Vec<(i64, i64)> = out
+            .iter()
+            .filter_map(|o| match o {
+                TrackerOutput::Ended {
+                    started_at,
+                    ended_at,
+                    ..
+                } => Some((*started_at, *ended_at)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            spans,
+            vec![
+                (50_000, 53_000),
+                (70_000, 73_000),
+                (90_000, 93_000),
+                (110_000, 113_000)
+            ]
+        );
+    }
+
+    #[test]
     fn ended_at_is_the_recovery_for_link_only_and_dns_only_faults() {
         let cfg = RecorderConfig::default();
         let ended = |out: &[TrackerOutput]| match &out[1] {
@@ -463,6 +517,68 @@ mod tests {
             TrackerOutput::Ended { ended_at, .. } => assert_eq!(*ended_at, 110_000),
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_degradation_starts_at_its_first_slow_or_missed_probe() {
+        let cfg = RecorderConfig::default();
+        let started = |out: &[TrackerOutput]| match out.first() {
+            Some(TrackerOutput::Started { at }) => *at,
+            other => panic!("unexpected {other:?}"),
+        };
+        // The lab's router-slow: the router answers in 300 ms from 50 s. The
+        // fifth slow second (54 s) makes it degraded; the trouble began at
+        // the first.
+        let (_, out) = run_with(&cfg, 130, |s, x| {
+            if (50..90).contains(&s) {
+                x.router = Probe::Answered { rtt_ms: 300.0 };
+            }
+        });
+        assert_eq!(started(&out), 50_000);
+        // The lab's internet-lossy: the internet misses one second in three
+        // from 50 s. The second miss (53 s) makes it degraded; the first
+        // missed probe was at 50 s.
+        let (_, out) = run_with(&cfg, 160, |s, x| {
+            if (50..110).contains(&s) && (s - 50) % 3 == 0 {
+                x.internet = Probe::NoAnswer;
+            }
+        });
+        assert_eq!(started(&out), 50_000);
+    }
+
+    #[test]
+    fn a_reopened_episode_never_starts_before_the_last_one_ended() {
+        // With a settle time (5 s) shorter than the loss window (10 s), the
+        // router misses at 20 s and 22 s close an episode at 28 s that ended
+        // at 23 s. A miss at 29 s degrades the router again, counting the old
+        // misses still in the window; the new episode must not be dated back
+        // into the old one.
+        let cfg = RecorderConfig {
+            settle: std::time::Duration::from_secs(5),
+            ..RecorderConfig::default()
+        };
+        let (_, out) = run_with(&cfg, 60, |s, x| {
+            if [20, 22, 29].contains(&s) {
+                x.router = Probe::NoAnswer;
+            }
+        });
+        let first_end = out
+            .iter()
+            .find_map(|o| match o {
+                TrackerOutput::Ended { ended_at, .. } => Some(*ended_at),
+                _ => None,
+            })
+            .expect("the first episode ended");
+        assert_eq!(first_end, 23_000);
+        let starts: Vec<i64> = out
+            .iter()
+            .filter_map(|o| match o {
+                TrackerOutput::Started { at } => Some(*at),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(starts.len(), 2, "{starts:?}");
+        assert!(starts[1] >= first_end, "reopened at {}", starts[1]);
     }
 
     #[test]

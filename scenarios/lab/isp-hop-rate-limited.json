@@ -1,0 +1,13 @@
+{
+  "name": "isp-hop-rate-limited",
+  "description": "The ISP hop drops pings to itself for 4 s of every 20 while the internet keeps answering; no episode may be stored.",
+  "base": "wifi-cgnat",
+  "timeline": [
+    {"hop": 0, "from_s": 45, "until_s": 49, "set": {"ping_ms": null}, "every_s": 20},
+    {"host": "100.64.12.1", "from_s": 45, "until_s": 49, "every_s": 20, "set": {"ping_ms": null}}
+  ],
+  "link_events": [],
+  "sleep": null,
+  "run_s": 240,
+  "expect": []
+}

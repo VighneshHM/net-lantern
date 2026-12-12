@@ -1,0 +1,16 @@
+{
+  "name": "sign-in-page",
+  "description": "A sign-in page takes over: every web request is redirected, and the internet targets stop answering.",
+  "base": "wifi-cgnat",
+  "timeline": [
+    {"portal": {"location": "http://login.example/"}, "from_s": 50, "until_s": 90},
+    {"host": "1.1.1.1", "from_s": 50, "until_s": 90, "set": {"present": false}},
+    {"host": "8.8.8.8", "from_s": 50, "until_s": 90, "set": {"present": false}}
+  ],
+  "link_events": [],
+  "sleep": null,
+  "run_s": 130,
+  "expect": [
+    {"at_s": 50, "kind": "outage", "culprit": "sign_in_page"}
+  ]
+}

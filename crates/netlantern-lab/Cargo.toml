@@ -1,0 +1,16 @@
+[package]
+name = "netlantern-lab"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+netlantern-core = { path = "../netlantern-core" }
+netlantern-platform = { path = "../netlantern-platform" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time", "test-util"] }
+
+[dev-dependencies]
+tempfile.workspace = true

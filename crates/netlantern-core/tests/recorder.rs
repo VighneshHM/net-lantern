@@ -1,9 +1,10 @@
 //! End-to-end flight recorder tests: the recorder runs on tokio's paused clock
 //! against a simulated network's timeline and stores judged episodes.
 //!
-//! The store runs on its own thread, so while the recorder waits for it the
-//! paused runtime may jump to the next timer. Time is therefore moved in
-//! small steps ([`STEP`]), which bounds each such jump.
+//! The store runs on its own thread, but `Db` waits for it through
+//! `spawn_blocking`, so the paused clock does not advance while the store
+//! works. Time is moved in small steps ([`STEP`]) so each `sleep` in the
+//! tests stops at a fine grain of scenario time.
 
 use std::collections::HashSet;
 use std::net::Ipv4Addr;
@@ -588,6 +589,33 @@ async fn sleep_mid_episode_cuts_it_and_marks_it_not_sure() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_sleep_that_starts_during_a_tick_still_cuts_the_episode() {
+    // The lab's sleep-mid-episode run (phase 494 ms): the PC went to sleep
+    // 6 ms into a tick, while that tick's probes were still out, so the tick
+    // ended after the wake.
+    let r = rig("recorder-sleep").await;
+    r.start();
+    // The router is down from 30 s; find the tick grid while it is.
+    r.run_until(40).await;
+    let last = r.rel(r.recorder.recent().last().expect("a second").at);
+    // 300 ms into the next tick the silent router's probe is still waiting.
+    r.run_until_ms((last + 1_300) as u64).await;
+    r.clock.jump(600_000);
+    r.run_until(120).await;
+
+    let mut all = r.episodes().await;
+    all.sort_by_key(|e| e.started_at);
+    let e = all.first().expect("the episode cut by the sleep");
+    assert_eq!(e.verdict.culprit, Culprit::NotSure, "{e:#?}");
+    assert!(e.verdict.missing.contains(&Missing::Asleep));
+    assert!(
+        e.ended_at - e.started_at < 60_000,
+        "no outage spans the sleep"
+    );
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn switching_networks_restarts_without_a_false_outage() {
     let mut r = rig("home").await;
     r.start();
@@ -1075,11 +1103,11 @@ async fn one_slow_dns_answer_is_no_episode_and_is_checked_again_at_once() {
     assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
     assert_eq!(started_events(&r.drain()), 0);
     // The first lookup from 30 s missed; the next follows on the next tick,
-    // then the normal 10 s cadence resumes.
+    // then the normal 2 s cadence resumes.
     let gaps = dns_gaps(&r, 30);
     assert!(gaps.len() >= 4, "{gaps:?}");
-    assert!(gaps[0] <= 2, "{gaps:?}");
-    assert!(gaps[1..].iter().all(|g| *g >= 9), "{gaps:?}");
+    assert_eq!(gaps[0], 1, "{gaps:?}");
+    assert!(gaps[1..].iter().all(|g| *g == 2), "{gaps:?}");
     r.stop().await;
 }
 
@@ -1092,7 +1120,7 @@ async fn two_missed_dns_lookups_in_a_row_are_a_dns_episode() {
     r.run_until(45).await;
     // While it fails, DNS is checked every tick.
     assert!(
-        dns_gaps(&r, 36).iter().all(|g| *g <= 2),
+        dns_gaps(&r, 36).iter().all(|g| *g == 1),
         "{:?}",
         dns_gaps(&r, 36)
     );
@@ -1102,11 +1130,11 @@ async fn two_missed_dns_lookups_in_a_row_are_a_dns_episode() {
     assert_eq!(e.kind, EpisodeKind::Outage);
     assert_eq!(e.verdict.culprit, Culprit::Dns);
     let (start, end) = (r.rel(e.started_at), r.rel(e.ended_at));
-    assert!((30_000..=42_000).contains(&start), "started at {start}");
+    assert!((30_000..=33_000).contains(&start), "started at {start}");
     assert!((45_000..=48_000).contains(&end), "ended at {end}");
     // Back to the normal cadence once it answers.
     let gaps = dns_gaps(&r, 60);
-    assert!(!gaps.is_empty() && gaps.iter().all(|g| *g >= 9), "{gaps:?}");
+    assert!(!gaps.is_empty() && gaps.iter().all(|g| *g == 2), "{gaps:?}");
     r.stop().await;
 }
 

@@ -1,0 +1,15 @@
+{
+  "name": "internet-slow",
+  "description": "The internet hosts answer ping in 400 ms for 40 s; the router and the ISP hop stay fast.",
+  "base": "wifi-cgnat",
+  "timeline": [
+    {"host": "1.1.1.1", "from_s": 50, "until_s": 90, "set": {"ping_ms": 400}},
+    {"host": "8.8.8.8", "from_s": 50, "until_s": 90, "set": {"ping_ms": 400}}
+  ],
+  "link_events": [],
+  "sleep": null,
+  "run_s": 130,
+  "expect": [
+    {"at_s": 50, "kind": "degradation", "culprit": "wider_internet"}
+  ]
+}

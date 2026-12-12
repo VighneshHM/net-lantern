@@ -1,0 +1,10 @@
+{
+  "name": "healthy",
+  "description": "Nothing goes wrong for four minutes; no episode may be stored.",
+  "base": "wifi-cgnat",
+  "timeline": [],
+  "link_events": [],
+  "sleep": null,
+  "run_s": 240,
+  "expect": []
+}

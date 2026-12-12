@@ -1132,6 +1132,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "netlantern-lab"
+version = "0.1.0"
+dependencies = [
+ "netlantern-core",
+ "netlantern-platform",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "netlantern-platform"
 version = "0.1.0"
 dependencies = [

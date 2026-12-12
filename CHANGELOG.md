@@ -3,6 +3,8 @@
 ## Unreleased
 
 - A flight recorder, still without a screen, checks the link, router and internet every second, groups failures into episodes and records which layer failed first. It contacts only the addresses diagnosis already uses and the hops on the route to 1.1.1.1; nothing is uploaded.
+- A simulated fault lab tests the recorder's verdicts: 26 fault scripts, each run with timing jitter, scored by a benchmark command and a confusion matrix. A real-hardware runbook and a tally command measure the same thing on real networks.
+- The recorder now checks DNS every 2 s instead of every 10 s, so a short DNS outage is seen and dated within about 3 s. A lower layer that fails after a higher one no longer gives "not sure", and a router outage that starts with a Wi-Fi roam is blamed on the Wi-Fi connection. Episodes close 10 s after the real recovery, and a slow or lossy stretch starts at its first slow or missed probe.
 
 ## 0.1.0
 

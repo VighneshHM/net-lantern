@@ -1,0 +1,27 @@
+{
+  "name": "isp-flapping",
+  "description": "The ISP's CGNAT hop, and the internet with it, drops for 4 s three times, 30 s apart.",
+  "base": "wifi-cgnat",
+  "timeline": [
+    {"hop": 0, "from_s": 50, "until_s": 54, "set": {"ping_ms": null}},
+    {"host": "100.64.12.1", "from_s": 50, "until_s": 54, "set": {"present": false}},
+    {"host": "1.1.1.1", "from_s": 50, "until_s": 54, "set": {"present": false}},
+    {"host": "8.8.8.8", "from_s": 50, "until_s": 54, "set": {"present": false}},
+    {"hop": 0, "from_s": 80, "until_s": 84, "set": {"ping_ms": null}},
+    {"host": "100.64.12.1", "from_s": 80, "until_s": 84, "set": {"present": false}},
+    {"host": "1.1.1.1", "from_s": 80, "until_s": 84, "set": {"present": false}},
+    {"host": "8.8.8.8", "from_s": 80, "until_s": 84, "set": {"present": false}},
+    {"hop": 0, "from_s": 110, "until_s": 114, "set": {"ping_ms": null}},
+    {"host": "100.64.12.1", "from_s": 110, "until_s": 114, "set": {"present": false}},
+    {"host": "1.1.1.1", "from_s": 110, "until_s": 114, "set": {"present": false}},
+    {"host": "8.8.8.8", "from_s": 110, "until_s": 114, "set": {"present": false}}
+  ],
+  "link_events": [],
+  "sleep": null,
+  "run_s": 160,
+  "expect": [
+    {"at_s": 50, "kind": "outage", "culprit": "isp"},
+    {"at_s": 80, "kind": "outage", "culprit": "isp"},
+    {"at_s": 110, "kind": "outage", "culprit": "isp"}
+  ]
+}

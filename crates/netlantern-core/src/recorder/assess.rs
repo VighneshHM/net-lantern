@@ -267,6 +267,41 @@ pub(crate) fn first_miss_at(window: &[Second], layer: Layer) -> Option<i64> {
     first
 }
 
+/// Where a degraded probe layer's trouble began: the `at` of the first
+/// second, within the loss window ending at the last second of `window`,
+/// where the layer's probe missed or answered slower than its threshold.
+/// `None` for the link and DNS, which are not judged by the loss window, and
+/// when no such second is found.
+pub(crate) fn first_degraded_at(
+    window: &[Second],
+    layer: Layer,
+    cfg: &RecorderConfig,
+) -> Option<i64> {
+    let bad = |p: &Probe, slow_ms: f64| match p {
+        Probe::NoAnswer => true,
+        Probe::Answered { rtt_ms } => *rtt_ms > slow_ms,
+        Probe::NotProbed => false,
+    };
+    // As in the tracker's raw faults: a hop past the router that misses or
+    // slows while the internet answers in time is no evidence (edge routers
+    // rate-limit ICMP to themselves), so it cannot date a degradation.
+    let hops_count = |s: &Second| !matches!(s.internet, Probe::Answered { rtt_ms } if rtt_ms <= cfg.internet_slow_ms);
+    let troubled = |s: &Second| match layer {
+        Layer::Router => bad(&s.router, cfg.router_slow_ms),
+        Layer::Upstream => hops_count(s) && s.upstream.iter().any(|p| bad(p, cfg.router_slow_ms)),
+        Layer::Isp => hops_count(s) && bad(&s.isp, cfg.isp_slow_ms),
+        Layer::Internet => bad(&s.internet, cfg.internet_slow_ms),
+        Layer::Link | Layer::Dns => false,
+    };
+    window
+        .iter()
+        .rev()
+        .take(ticks(cfg.loss_window, cfg))
+        .filter(|s| troubled(s))
+        .map(|s| s.at)
+        .min()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

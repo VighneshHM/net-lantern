@@ -80,7 +80,7 @@ While Net Lantern runs and is connected to a scanned network, it contacts the in
 - when that ping gets no reply, a TCP connect to `1.1.1.1:443`, closed straight away;
 - a DNS A query for `www.microsoft.com` to the first system DNS server every 60 s.
 
-Nothing else leaves the LAN on a schedule. Starred-device checks only contact the device's own IP (HTTP checks only private LAN addresses, accepting self-signed certificates). No scan data, device data or identifiers are sent. The one-shot modes (`--scan-once`, `--diagnose-once`, `--wifi-once`) do not monitor. Monitoring stops while the laptop sleeps or leaves the network, and starts again by itself when it is back; the graph shows that stretch as a break, not an outage.
+The flight recorder adds its own probes while it runs: every second it pings the router, the hops on the route up to and including the ISP's first hop, and `1.1.1.1` or `8.8.8.8` in turn (a TCP connect to port 443 when ping is blocked); every 2 s it sends a DNS A query for `www.microsoft.com` to the interface's first DNS server (the local resolver); it traces the route to find those hops, and runs the captive-portal check when it joins a network and once per episode. Nothing is uploaded: what it records stays on this PC. Nothing else leaves the LAN on a schedule. Starred-device checks only contact the device's own IP (HTTP checks only private LAN addresses, accepting self-signed certificates). No scan data, device data or identifiers are sent. The one-shot modes (`--scan-once`, `--diagnose-once`, `--wifi-once`) do not monitor. Monitoring stops while the laptop sleeps or leaves the network, and starts again by itself when it is back; the graph shows that stretch as a break, not an outage.
 
 ### The update check
 
@@ -89,6 +89,16 @@ Off until you say yes. The Dashboard asks once, "Check for new versions?", and S
 ### Wi-Fi details and location permission
 
 Windows hides Wi-Fi names and nearby networks from apps that lack location permission. If Diagnose says it needs location permission, open Windows Settings > Privacy & security > Location, turn on Location services and "Let desktop apps access your location", then refresh. Without it everything else still works and the link layer still passes.
+
+## Accuracy
+
+The recorder's verdicts are tested against a simulated fault lab: 27 scripted faults (each layer failing, flapping and degraded lines, healthy lines that must stay quiet), each run with timing jitter. Last run: 810 runs (27 scripts x 30 jittered timings), 100.0% correct (810/810), 0 wrong ISP-side verdicts. The lab staggers layers only by the 3 s and 8 to 10 s gaps in its scripts, and does not cover an ISP hop that drops or slows the odd reply during an internet degradation (which can still be blamed on the ISP). To reproduce it:
+
+```
+cargo run -p xtask -- recorder-bench --runs 30
+```
+
+Measured on real networks: not yet measured. The cases to run are in [docs/lab/runbook.md](docs/lab/runbook.md); results are logged in `docs/lab/results.md` and totalled with `cargo run -p xtask -- lab-tally`.
 
 ## Phone access
 

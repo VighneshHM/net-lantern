@@ -77,7 +77,7 @@ impl Default for RecorderConfig {
             tick: Duration::from_secs(1),
             probe_timeout: Duration::from_millis(800),
             rssi_every: Duration::from_secs(2),
-            dns_every: Duration::from_secs(10),
+            dns_every: Duration::from_secs(2),
             settle: Duration::from_secs(10),
             tolerance: Duration::from_millis(1500),
             ring: Duration::from_secs(600),
@@ -144,6 +144,32 @@ mod tests {
         let s = d.scaled(10);
         assert_eq!(s.disconnected_hold, Duration::from_secs(60));
         assert_eq!(s.wake_grace, Duration::from_secs(2));
+    }
+
+    /// The first lookup at or after `fault`, with lookups every `every` from `last_ok`.
+    fn first_lookup_after(last_ok: Duration, every: Duration, fault: Duration) -> Duration {
+        let mut at = last_ok;
+        while at < fault {
+            at += every;
+        }
+        at
+    }
+
+    #[test]
+    fn a_dns_outage_is_seen_within_the_3_s_detection_target() {
+        // The dns-down lab script, run 0 (phase 571 ms, shift 4 s): the last
+        // good lookup was at 50.571 s and DNS stopped answering at 54 s. The
+        // first missed lookup, where the episode starts, must come within
+        // spec 7's 3 s, and so must it for a fault right after any lookup.
+        let d = RecorderConfig::default();
+        let fault = Duration::from_millis(54_000);
+        let seen = first_lookup_after(Duration::from_millis(50_571), d.dns_every, fault);
+        assert!(seen - fault <= Duration::from_secs(3), "seen {seen:?}");
+        let worst = first_lookup_after(Duration::ZERO, d.dns_every, Duration::from_millis(1));
+        assert!(
+            worst - Duration::from_millis(1) <= Duration::from_secs(3),
+            "{worst:?}"
+        );
     }
 
     #[test]

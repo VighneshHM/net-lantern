@@ -1,0 +1,12 @@
+{
+  "name": "router-ignores-ping",
+  "description": "The router never answers ping but answers ARP; no episode may be stored.",
+  "base": "ethernet-cgnat",
+  "timeline": [
+    {"ip": "192.168.1.1", "from_s": 0, "set": {"ping_ms": null, "arp": true}}
+  ],
+  "link_events": [],
+  "sleep": null,
+  "run_s": 180,
+  "expect": []
+}
