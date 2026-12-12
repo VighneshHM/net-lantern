@@ -3,6 +3,12 @@
  * recorder screens come later. They mirror the server's serde output.
  */
 
+/** A half-open `[start, end)` stretch of Unix ms, from `/api/recorder/coverage`. */
+export interface Span {
+  start: number;
+  end: number;
+}
+
 /** Bottom-up order. */
 export type RecorderLayer = "link" | "router" | "upstream" | "isp" | "internet" | "dns";
 

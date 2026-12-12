@@ -86,6 +86,7 @@ pub fn router_with(state: AppState, extensions: &[Arc<dyn NlExtension>]) -> Rout
         .route("/api/recorder/episodes", get(recorder_episodes))
         .route("/api/recorder/episodes/{id}", get(recorder_episode))
         .route("/api/recorder/aggregates", get(recorder_aggregates))
+        .route("/api/recorder/coverage", get(recorder_coverage))
         .route("/api/metrics", get(metrics))
         .route("/api/alerts", get(alerts))
         .route("/api/alerts/{id}/ack", post(ack_alert))
@@ -592,6 +593,27 @@ async fn recorder_aggregates(
 ) -> Result<Json<Vec<Aggregate>>, ApiError> {
     let (from, to) = recorder_range(query, state.clock.now_ms())?;
     Ok(Json(state.store.aggregates(None, from, to).await?))
+}
+
+#[derive(Serialize)]
+struct SpanOut {
+    start: i64,
+    end: i64,
+}
+
+/// When the recorder was recording in the range, as `[start, end)` spans.
+async fn recorder_coverage(
+    State(state): State<AppState>,
+    query: Result<Query<RangeQuery>, QueryRejection>,
+) -> Result<Json<Vec<SpanOut>>, ApiError> {
+    let (from, to) = recorder_range(query, state.clock.now_ms())?;
+    let spans = state.store.recorded_spans(from, to).await?;
+    Ok(Json(
+        spans
+            .into_iter()
+            .map(|(start, end)| SpanOut { start, end })
+            .collect(),
+    ))
 }
 
 #[derive(Deserialize)]
