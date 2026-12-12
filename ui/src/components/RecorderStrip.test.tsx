@@ -36,6 +36,42 @@ describe("RecorderStrip", () => {
     expect(screen.getAllByRole("link")).toHaveLength(2);
   });
 
+  it("says medium confidence in the segment label and gives it hover text", () => {
+    const { container } = renderWithProviders(
+      <RecorderStrip
+        episodes={[
+          recEpisode({
+            id: 7,
+            started_at: at(14, 2),
+            ended_at: at(14, 4, 40),
+            verdict: {
+              culprit: "router",
+              sub_cause: null,
+              confidence: "medium",
+              missing: [],
+              evidence: [],
+            },
+          }),
+        ]}
+        open={null}
+        coverage={[window]}
+        window={window}
+        now={now}
+      />,
+    );
+    const label = "Router outage, 14:02, 2 min 40 s, medium confidence";
+    expect(screen.getByRole("link", { name: label })).toBeInTheDocument();
+    expect(container.querySelector("a title")?.textContent).toBe(label);
+  });
+
+  it("names the wider internet in the provider legend entry", () => {
+    renderWithProviders(
+      <RecorderStrip episodes={[]} open={null} coverage={[window]} window={window} now={now} />,
+    );
+    expect(screen.getByText("ISP or wider internet")).toBeInTheDocument();
+    expect(screen.queryByText("Internet provider")).toBeNull();
+  });
+
   it("renders the ongoing episode without a link", () => {
     renderWithProviders(
       <RecorderStrip

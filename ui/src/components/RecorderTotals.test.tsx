@@ -11,8 +11,8 @@ function make(over: Partial<Totals> = {}): Totals {
     outages: { count: 2, ms: 160_000 },
     degradations: { count: 1, ms: 600_000 },
     byCulprit: [
-      { culprit: "router", outages: 2, degradations: 0, ms: 160_000 },
-      { culprit: "isp", outages: 0, degradations: 1, ms: 600_000 },
+      { culprit: "router", outages: 2, degradations: 0, ms: 160_000, mediumOutages: 0, mediumDegradations: 0 },
+      { culprit: "isp", outages: 0, degradations: 1, ms: 600_000, mediumOutages: 0, mediumDegradations: 0 },
     ],
     worstHours: [
       { hour: 18, ms: 500_000 },
@@ -26,6 +26,31 @@ describe("RecorderTotals", () => {
   it("shows uptime with one decimal", () => {
     renderWithProviders(<RecorderTotals totals={make()} />);
     expect(screen.getByText("99.8%")).toBeInTheDocument();
+  });
+
+  it("never rounds uptime up to 100.0% when there was an outage", () => {
+    renderWithProviders(<RecorderTotals totals={make({ uptime: 0.99996 })} />);
+    expect(screen.getByText("99.9%")).toBeInTheDocument();
+  });
+
+  it("shows 100.0% for a perfect day", () => {
+    renderWithProviders(<RecorderTotals totals={make({ uptime: 1 })} />);
+    expect(screen.getByText("100.0%")).toBeInTheDocument();
+  });
+
+  it("marks medium-confidence counts in the by-cause table", () => {
+    renderWithProviders(
+      <RecorderTotals
+        totals={make({
+          byCulprit: [
+            { culprit: "router", outages: 4, degradations: 2, ms: 160_000, mediumOutages: 1, mediumDegradations: 0 },
+          ],
+        })}
+      />,
+    );
+    const row = screen.getByRole("row", { name: /Router/ });
+    expect(row).toHaveTextContent("4 (1 medium)");
+    expect(row).not.toHaveTextContent("2 (");
   });
 
   it("shows a dash when nothing was observed", () => {

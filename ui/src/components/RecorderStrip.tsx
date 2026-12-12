@@ -24,7 +24,7 @@ export const GROUP_COLOUR: Record<Group, string> = {
 const LEGEND: { group: Group; label: string }[] = [
   { group: "link", label: "Wi-Fi or adapter" },
   { group: "home", label: "Router or modem" },
-  { group: "isp", label: "Internet provider" },
+  { group: "isp", label: "ISP or wider internet" },
   { group: "service", label: "DNS or sign-in page" },
   { group: "unknown", label: "Not sure" },
 ];
@@ -68,7 +68,8 @@ function segmentLabel(seg: Segment, episode: Episode | undefined): string {
   const ms = e ? e.ended_at - e.started_at : seg.end - seg.start;
   const cause = e ? culpritLabel(e.verdict.culprit) : "Problem";
   const what = seg.kind === "outage" ? "outage" : "slow or lossy";
-  return `${cause} ${what}, ${clockTime(start)}, ${formatDuration(ms)}`;
+  const medium = e?.verdict.confidence === "medium" ? ", medium confidence" : "";
+  return `${cause} ${what}, ${clockTime(start)}, ${formatDuration(ms)}${medium}`;
 }
 
 /**
@@ -156,12 +157,14 @@ export function RecorderStrip({
           if (seg.episodeId === null) {
             return (
               <g key="ongoing" role="img" aria-label={label}>
+                <title>{label}</title>
                 {rect}
               </g>
             );
           }
           return (
             <Link key={seg.episodeId} to={`/recorder/${seg.episodeId}`} aria-label={label}>
+              <title>{label}</title>
               {rect}
             </Link>
           );

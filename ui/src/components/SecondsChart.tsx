@@ -2,10 +2,12 @@ import { useEffect, useRef } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import type { RecorderSecond } from "../api/recorder";
+import { layerWord } from "../lib/recorder";
 import { secondsSeries } from "../lib/secondsSeries";
 
 const HEIGHT = 260;
-const ROW = 8;
+// 12 px rows fit the 10 px labels; the labels sit in the y axis' column, left of the markers.
+const ROW = 12;
 const ROWS = ["router", "isp", "internet", "dns"] as const;
 const BAND = ROW * ROWS.length + 6;
 
@@ -81,10 +83,12 @@ export function SecondsChart({
               ctx.save();
               ctx.font = `${10 * r}px sans-serif`;
               ctx.textBaseline = "middle";
+              ctx.textAlign = "right";
               ROWS.forEach((layer, i) => {
                 const y = top + (i + 0.5) * ROW * r;
                 ctx.fillStyle = muted;
-                ctx.fillText(layer, bbox.left, y);
+                const word = layerWord(layer);
+                ctx.fillText(word.charAt(0).toUpperCase() + word.slice(1), bbox.left - 8 * r, y);
                 ctx.fillStyle = bad;
                 for (const m of s.misses) {
                   if (m.layer !== layer) continue;

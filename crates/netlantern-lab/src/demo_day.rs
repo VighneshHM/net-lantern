@@ -17,6 +17,7 @@ const PLACEMENTS: &[(&str, i64)] = &[
     ("wifi-ap-went-away", 82_800),
     ("dns-down", 70_200),
     ("router-down", 61_200),
+    ("router-wan-then-lan", 50_400),
     ("internet-lossy", 43_200),
     ("isp-down", 21_600),
     ("isp-flapping", 18_000),

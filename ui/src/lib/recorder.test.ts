@@ -149,8 +149,27 @@ describe("totals", () => {
       window,
     );
     expect(t.byCulprit).toEqual([
-      { culprit: "isp", outages: 1, degradations: 1, ms: 80_000 },
-      { culprit: "dns", outages: 0, degradations: 1, ms: 10_000 },
+      { culprit: "isp", outages: 1, degradations: 1, ms: 80_000, mediumOutages: 0, mediumDegradations: 0 },
+      { culprit: "dns", outages: 0, degradations: 1, ms: 10_000, mediumOutages: 0, mediumDegradations: 0 },
     ]);
+  });
+
+  it("counts the medium-confidence episodes per culprit", () => {
+    const t = totals(
+      [
+        ep(at(1), at(1, 1), { id: 1, confidence: "medium" }),
+        ep(at(2), at(2, 1), { id: 2 }),
+        ep(at(3), at(3, 0, 20), { id: 3, kind: "degradation", confidence: "medium" }),
+      ],
+      [],
+      window,
+    );
+    expect(t.byCulprit[0]).toMatchObject({
+      culprit: "router",
+      outages: 2,
+      degradations: 1,
+      mediumOutages: 1,
+      mediumDegradations: 1,
+    });
   });
 });

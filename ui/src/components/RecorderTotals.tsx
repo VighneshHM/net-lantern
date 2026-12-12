@@ -1,6 +1,7 @@
 import { culpritLabel, formatDuration, type Totals } from "../lib/recorder";
 
 const hour = (h: number) => `${String(h).padStart(2, "0")}:00`;
+const count = (n: number, medium: number) => (medium > 0 ? `${n} (${medium} medium)` : `${n}`);
 const nextHour = (h: number) => hour((h + 1) % 24);
 
 export function RecorderTotals({ totals }: { totals: Totals }) {
@@ -11,7 +12,7 @@ export function RecorderTotals({ totals }: { totals: Totals }) {
         <div>
           <div className="text-xs text-text-muted">Uptime</div>
           <div className="text-3xl font-bold">
-            {uptime === null ? "—" : `${(uptime * 100).toFixed(1)}%`}
+            {uptime === null ? "—" : `${(Math.floor(uptime * 1000 + 1e-9) / 10).toFixed(1)}%`}
           </div>
         </div>
         <p className="m-0 text-sm">Outages: {outages.count}, {formatDuration(outages.ms)}</p>
@@ -33,8 +34,8 @@ export function RecorderTotals({ totals }: { totals: Totals }) {
             {byCulprit.map((c) => (
               <tr key={c.culprit} className="border-t border-border">
                 <td className="py-1 pr-4">{culpritLabel(c.culprit)}</td>
-                <td className="py-1 pr-4">{c.outages}</td>
-                <td className="py-1 pr-4">{c.degradations}</td>
+                <td className="py-1 pr-4">{count(c.outages, c.mediumOutages)}</td>
+                <td className="py-1 pr-4">{count(c.degradations, c.mediumDegradations)}</td>
                 <td className="py-1">{formatDuration(c.ms)}</td>
               </tr>
             ))}

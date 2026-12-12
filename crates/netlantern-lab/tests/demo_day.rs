@@ -29,6 +29,11 @@ fn the_demo_day_matches_its_scripts() {
     }
     assert_eq!(at, day.episodes.len(), "an entry names an unknown script");
     assert!(day.episodes.len() >= 9);
+    // At least one medium-confidence verdict, so the demo shows a hedged cause.
+    assert!(day
+        .episodes
+        .iter()
+        .any(|e| e.episode.verdict.confidence == netlantern_core::recorder::Confidence::Medium));
 
     assert!(day
         .episodes

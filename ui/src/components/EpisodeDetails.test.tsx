@@ -72,6 +72,16 @@ describe("EpisodeDetails", () => {
     expect(screen.getByRole("link", { name: "← Recorder" })).toHaveAttribute("href", "/recorder");
   });
 
+  it("shows the day on the end time when it differs from the start day", async () => {
+    show(
+      detail({
+        started_at: new Date(2026, 10, 11, 23, 50).getTime(),
+        ended_at: new Date(2026, 10, 12, 0, 10).getTime(),
+      }),
+    );
+    expect(await screen.findByText(/From .*23:50 to .*, 00:10/)).toBeInTheDocument();
+  });
+
   it("shows the missing notes", async () => {
     const d = detail({
       verdict: {

@@ -2,7 +2,7 @@
  * The flight recorder's API types and query hooks (`/api/recorder/*`). The
  * types mirror the server's serde output.
  */
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { apiFetch, unwrap } from "./client";
 
 /** A half-open `[start, end)` stretch of Unix ms, from `/api/recorder/coverage`. */
@@ -142,6 +142,7 @@ export function useRecorderStatus() {
   return useQuery({
     queryKey: ["recorder", "status"],
     queryFn: async () => unwrap(await apiFetch<RecorderStatus>("/api/recorder")),
+    refetchInterval: 30_000,
     retry: false,
   });
 }
@@ -153,6 +154,8 @@ export function useEpisodes(range: RecorderRange) {
       unwrap(
         await apiFetch<Episode[]>(`/api/recorder/episodes?from=${range.from}&to=${range.to}`),
       ),
+    // The key's `to` moves every minute; keep showing the last answer meanwhile.
+    placeholderData: keepPreviousData,
     retry: false,
   });
 }
@@ -162,6 +165,7 @@ export function useCoverage(range: RecorderRange) {
     queryKey: ["recorder", "coverage", range],
     queryFn: async () =>
       unwrap(await apiFetch<Span[]>(`/api/recorder/coverage?from=${range.from}&to=${range.to}`)),
+    placeholderData: keepPreviousData,
     retry: false,
   });
 }

@@ -36,6 +36,11 @@ const LAYER_WORDS: Record<RecorderLayer, string> = {
   dns: "DNS",
 };
 
+/** "ISP hop", "router" and the like, for one layer. */
+export function layerWord(l: RecorderLayer): string {
+  return LAYER_WORDS[l];
+}
+
 export function culpritLabel(c: Culprit): string {
   return CULPRITS[c].label;
 }
@@ -120,7 +125,15 @@ export interface Totals {
   uptime: number | null;
   outages: { count: number; ms: number };
   degradations: { count: number; ms: number };
-  byCulprit: { culprit: Culprit; outages: number; degradations: number; ms: number }[];
+  byCulprit: {
+    culprit: Culprit;
+    outages: number;
+    degradations: number;
+    /** How many of `outages` / `degradations` carry only medium confidence. */
+    mediumOutages: number;
+    mediumDegradations: number;
+    ms: number;
+  }[];
   worstHours: { hour: number; ms: number }[];
 }
 
@@ -157,7 +170,16 @@ export function totals(episodes: Episode[], coverage: Span[], window: Span): Tot
 
   const outages = { count: 0, ms: 0 };
   const degradations = { count: 0, ms: 0 };
-  const culprits = new Map<Culprit, { outages: number; degradations: number; ms: number }>();
+  const culprits = new Map<
+    Culprit,
+    {
+      outages: number;
+      degradations: number;
+      mediumOutages: number;
+      mediumDegradations: number;
+      ms: number;
+    }
+  >();
   const hours = new Map<number, number>();
 
   for (const { e, span } of clipped) {
@@ -166,9 +188,21 @@ export function totals(episodes: Episode[], coverage: Span[], window: Span): Tot
     bucket.count += 1;
     bucket.ms += ms;
 
-    const c = culprits.get(e.verdict.culprit) ?? { outages: 0, degradations: 0, ms: 0 };
-    if (e.kind === "outage") c.outages += 1;
-    else c.degradations += 1;
+    const c = culprits.get(e.verdict.culprit) ?? {
+      outages: 0,
+      degradations: 0,
+      mediumOutages: 0,
+      mediumDegradations: 0,
+      ms: 0,
+    };
+    const medium = e.verdict.confidence === "medium" ? 1 : 0;
+    if (e.kind === "outage") {
+      c.outages += 1;
+      c.mediumOutages += medium;
+    } else {
+      c.degradations += 1;
+      c.mediumDegradations += medium;
+    }
     c.ms += ms;
     culprits.set(e.verdict.culprit, c);
 

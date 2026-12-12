@@ -5,27 +5,29 @@ import { EpisodeList } from "../components/EpisodeList";
 import { RecorderStrip } from "../components/RecorderStrip";
 import { RecorderTotals } from "../components/RecorderTotals";
 import { totals } from "../lib/recorder";
-import { clockTime } from "../lib/time";
+import { clockTimeWithDay } from "../lib/time";
 import { useNow } from "../lib/useNow";
 
-function statusLine(s: RecorderStatus): string {
+function statusLine(s: RecorderStatus, now: number): string {
   let line =
     s.state === "recording"
       ? s.since === null
         ? "Recording"
-        : `Recording since ${clockTime(s.since)}`
+        : `Recording since ${clockTimeWithDay(s.since, now)}`
       : s.state === "not_connected"
         ? "Not connected to a network"
         : "Not recording";
   if (s.open_episode_started_at !== null) {
-    line += `. Problem now, started ${clockTime(s.open_episode_started_at)}`;
+    line += `. Problem now, started ${clockTimeWithDay(s.open_episode_started_at, now)}`;
   }
   return line;
 }
 
+const DEFAULT_RANGE = { id: "24h", label: "Last 24 hours", ms: 86_400_000 };
+
 export function Recorder() {
-  const [rangeId, setRangeId] = useState(recorderRanges[0].id);
-  const range = recorderRanges.find((r) => r.id === rangeId) ?? recorderRanges[0];
+  const [rangeId, setRangeId] = useState(recorderRanges[0]?.id ?? DEFAULT_RANGE.id);
+  const range = recorderRanges.find((r) => r.id === rangeId) ?? recorderRanges[0] ?? DEFAULT_RANGE;
   const now = useNow();
   // Whole minutes, so the query keys hold still between refreshes.
   const to = Math.floor(now / 60_000) * 60_000;
@@ -58,7 +60,7 @@ export function Recorder() {
     <>
       <div className="flex flex-col gap-1">
         <h1 className="m-0 text-2xl font-bold">Recorder</h1>
-        {status.data && <p className="m-0 text-sm text-text-muted">{statusLine(status.data)}</p>}
+        {status.data && <p className="m-0 text-sm text-text-muted">{statusLine(status.data, now)}</p>}
       </div>
       {(recorderRanges.length > 1 || recorderActions.length > 0) && (
         <div className="flex flex-wrap items-center gap-3">
@@ -83,17 +85,19 @@ export function Recorder() {
         <p role="alert" className="m-0 text-bad">
           Couldn&apos;t load the recorder.
         </p>
+      ) : episodes.data === undefined || coverage.data === undefined ? (
+        <p className="m-0 text-text-muted">Loading…</p>
       ) : (
         <>
           <RecorderStrip
-            episodes={episodes.data ?? []}
+            episodes={episodes.data}
             open={open}
-            coverage={coverage.data ?? []}
+            coverage={coverage.data}
             window={stripWindow}
             now={stripEnd}
           />
           <RecorderTotals totals={sums} />
-          <EpisodeList episodes={episodes.data ?? []} now={to} period={period} />
+          <EpisodeList episodes={episodes.data} now={to} period={period} />
         </>
       )}
     </>

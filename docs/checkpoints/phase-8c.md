@@ -5,10 +5,10 @@ Things to run yourself. Write what happened on each "Result:" line. Items 1 to 3
 Build with a separate target dir so a running Net Lantern is never in the way (do not kill it):
 
 ```powershell
-$env:CARGO_TARGET_DIR = "C:\Users\vighn\AppData\Local\Temp\nl-target"
+$env:CARGO_TARGET_DIR = "$env:TEMP\nl-target"
 ```
 
-1. **Open `--demo` and read the recorder screen and three episode details for plain wording.** Check the headline, the sub-cause, the missing notes and the evidence lines, and that outages and slow or lossy stretches read as separate things.
+1. **Open `--demo` and read the recorder screen and three episode details for plain wording.** Check the headline, the sub-cause, the missing notes and the evidence lines, and that outages and slow or lossy stretches read as separate things. Read the second-by-second chart too (the shaded episode, the gaps and the miss band under the plot, with its row labels) and the medium-confidence demo episode (`router-wan-then-lan`: "Internet provider (ISP)", medium confidence, with the mixed-evidence note). The controller has already viewed one demo episode's chart in a browser: the shading, gaps and miss band render, and the band labels were fixed in the final review wave.
 
 Result:
 
@@ -20,7 +20,7 @@ Result:
 
 Result:
 
-4. **Do the release per [docs/RELEASING.md](../RELEASING.md).** Branch `release/0.2.0` from `test` and bump `Cargo.toml` and `apps/desktop/src-tauri/Cargo.toml` to `0.2.0`. Retitle the CHANGELOG "Unreleased" to "0.2.0", then merge, tag `v0.2.0` and publish the draft.
+4. **Do the release per [docs/RELEASING.md](../RELEASING.md).** Branch `release/0.2.0` from `test` and bump `Cargo.toml` and `apps/desktop/src-tauri/Cargo.toml` to `0.2.0`. Retitle the CHANGELOG "Unreleased" to "0.2.0" and add a fresh empty "## Unreleased" above it. Merge `release/0.2.0` into `test`, then open the release pull request from `test` into `main` and merge it. Tag `main` (`v0.2.0`) and publish the draft.
 
 Result:
 

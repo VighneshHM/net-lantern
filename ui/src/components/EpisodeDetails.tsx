@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { useEpisode } from "../api/recorder";
 import { headline, missingText, subCauseText } from "../lib/recorder";
-import { clockTime, clockTimeWithDay, clockTimeSeconds } from "../lib/time";
+import { clockTimeWithDay, clockTimeSeconds } from "../lib/time";
 import { SecondsChart } from "./SecondsChart";
 
 const NOT_STORED = "This episode is no longer stored.";
@@ -52,7 +52,7 @@ export function EpisodeDetails() {
       <header className="flex flex-col gap-1">
         <h1 className="m-0 text-2xl font-bold">{headline(episode)}</h1>
         <p className="m-0 text-sm text-text-muted">
-          From {clockTimeWithDay(episode.started_at, now)} to {clockTime(episode.ended_at)}
+          From {clockTimeWithDay(episode.started_at, now)} to {clockTimeWithDay(episode.ended_at, episode.started_at)}
         </p>
       </header>
       {(verdict.sub_cause !== null || verdict.missing.length > 0) && (
