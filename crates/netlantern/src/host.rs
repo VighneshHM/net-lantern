@@ -131,6 +131,15 @@ impl Host {
 
         // After the pipe: a second launch never opens the database.
         let (platform, netio, store) = open_backend(&opts.backend)?;
+        // A bare demo starts with a recorded day; `--demo=<file>` stays empty.
+        if matches!(opts.backend, Backend::Demo { scenario: None, .. }) {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as i64);
+            if let Err(e) = crate::demo_day::seed(&store, now_ms).await {
+                tracing::warn!("starting the demo without its recorded day: {e}");
+            }
+        }
 
         let ports = opts.port.map_or(DEFAULT_PORTS, |port| port..=port);
         let (listener, port) = bind(ports).await.map_err(|e| match opts.port {
