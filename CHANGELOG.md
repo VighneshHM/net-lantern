@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- A flight recorder, still without a screen, checks the link, router and internet every second, groups failures into episodes and records which layer failed first. It contacts only the addresses diagnosis already uses and the hops on the route to 1.1.1.1; nothing is uploaded.
-- A simulated fault lab tests the recorder's verdicts: 26 fault scripts, each run with timing jitter, scored by a benchmark command and a confusion matrix. A real-hardware runbook and a tally command measure the same thing on real networks.
+- A flight recorder checks the link, router and internet every second, groups failures into episodes and records which layer failed first. It contacts only the addresses diagnosis already uses and the hops on the route to 1.1.1.1; nothing is uploaded.
+- A simulated fault lab tests the recorder's verdicts: 27 fault scripts, each run with timing jitter, scored by a benchmark command and a confusion matrix. A real-hardware runbook and a tally command measure the same thing on real networks.
 - The recorder now checks DNS every 2 s instead of every 10 s, so a short DNS outage is seen and dated within about 3 s. A lower layer that fails after a higher one no longer gives "not sure", and a router outage that starts with a Wi-Fi roam is blamed on the Wi-Fi connection. Episodes close 10 s after the real recovery, and a slow or lossy stretch starts at its first slow or missed probe.
+- The new Recorder screen shows the last 24 hours as a strip, with totals by likely cause and a list of the problems the recorder saw. Open one to read what it concluded in plain words, the evidence behind it and a chart of the second-by-second checks. Episodes are kept for 30 days.
+- Starting `--demo` with no scenario now opens with a recorded day of 12 problems, taken from real recorder verdicts on the fault lab's scripts, so the Recorder screen has something to show.
 
 ## 0.1.0
 

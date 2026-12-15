@@ -1,7 +1,15 @@
 /**
- * The flight recorder's API types (`/api/recorder/*`). Types only: the
- * recorder screens come later. They mirror the server's serde output.
+ * The flight recorder's API types and query hooks (`/api/recorder/*`). The
+ * types mirror the server's serde output.
  */
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { apiFetch, unwrap } from "./client";
+
+/** A half-open `[start, end)` stretch of Unix ms, from `/api/recorder/coverage`. */
+export interface Span {
+  start: number;
+  end: number;
+}
 
 /** Bottom-up order. */
 export type RecorderLayer = "link" | "router" | "upstream" | "isp" | "internet" | "dns";
@@ -124,3 +132,54 @@ export type RecorderEvent =
   | { type: "recorder.episode_started"; data: { at: number } }
   | { type: "recorder.episode_ended"; data: { episode: Episode } }
   | { type: "recorder.episode_discarded"; data: { started_at: number } };
+
+export interface RecorderRange {
+  from: number;
+  to: number;
+}
+
+export function useRecorderStatus() {
+  return useQuery({
+    queryKey: ["recorder", "status"],
+    queryFn: async () => unwrap(await apiFetch<RecorderStatus>("/api/recorder")),
+    refetchInterval: 30_000,
+    retry: false,
+  });
+}
+
+export function useEpisodes(range: RecorderRange) {
+  return useQuery({
+    queryKey: ["recorder", "episodes", range],
+    queryFn: async () =>
+      unwrap(
+        await apiFetch<Episode[]>(`/api/recorder/episodes?from=${range.from}&to=${range.to}`),
+      ),
+    // The key's `to` moves every minute; keep showing the last answer meanwhile.
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+export function useCoverage(range: RecorderRange) {
+  return useQuery({
+    queryKey: ["recorder", "coverage", range],
+    queryFn: async () =>
+      unwrap(await apiFetch<Span[]>(`/api/recorder/coverage?from=${range.from}&to=${range.to}`)),
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+/** One stored episode with its seconds; `null` when it is not stored (404). */
+export function useEpisode(id: number, enabled = true) {
+  return useQuery({
+    enabled,
+    queryKey: ["recorder", "episode", id],
+    queryFn: async () => {
+      const res = await apiFetch<EpisodeDetail>(`/api/recorder/episodes/${id}`);
+      if (!res.ok && res.status === 404) return null;
+      return unwrap(res);
+    },
+    retry: false,
+  });
+}

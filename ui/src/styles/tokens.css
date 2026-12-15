@@ -15,6 +15,13 @@
   --bad: #FF7B72;
   /* The QR code's quiet zone: always white, so phone cameras read it on the dark theme. */
   --qr-bg: #FFFFFF;
+  /* The flight recorder's five culprit groups (strip, legend, list). The app has
+     one dark theme; the palettes below do not change these. */
+  --rec-link: #A78BFA;
+  --rec-home: #F0883E;
+  --rec-isp: #4DA3FF;
+  --rec-service: #3FD0B0;
+  --rec-unknown: #93A4B3;
 }
 
 [data-palette="green-red"] {

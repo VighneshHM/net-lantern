@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use netlantern_core::recorder::{
-    Confidence, Culprit, EpisodeKind, Recorder, RecorderConfig, SubCause,
+    Confidence, Culprit, Episode, EpisodeKind, Recorder, RecorderConfig, Second, SubCause,
 };
 use netlantern_core::{
     Clock, Db, EndReason, EventBus, EventKind, Monitor, MonitorConfig, NoopNotifier, ScanConfig,
@@ -37,9 +37,37 @@ pub struct Actual {
     pub confidence: Confidence,
 }
 
-/// Builds a current-thread runtime with paused time, runs the script once, returns the stored episodes in start order.
+/// One stored episode with its seconds, as the recorder wrote them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recorded {
+    pub episode: Episode,
+    pub seconds: Vec<Second>,
+}
+
+/// Runs the script once and returns the stored episodes in start order.
 /// `started_ms` is milliseconds since the SimNetwork was built.
 pub fn run_once(loaded: &Loaded, j: Jitter) -> Result<Vec<Actual>, LabError> {
+    let (epoch, recorded) = record(loaded, j)?;
+    Ok(recorded
+        .into_iter()
+        .map(|r| Actual {
+            started_ms: r.episode.started_at - epoch,
+            kind: r.episode.kind,
+            culprit: r.episode.verdict.culprit,
+            sub_cause: r.episode.verdict.sub_cause,
+            confidence: r.episode.verdict.confidence,
+        })
+        .collect())
+}
+
+/// Builds a current-thread runtime with paused time, runs the script once, returns the stored episodes
+/// with their seconds in start order. Times are unchanged Unix ms on the run's `TokioClock`.
+pub fn record_once(loaded: &Loaded, j: Jitter) -> Result<Vec<Recorded>, LabError> {
+    Ok(record(loaded, j)?.1)
+}
+
+/// The run's start (Unix ms on its clock) and the recorded episodes.
+fn record(loaded: &Loaded, j: Jitter) -> Result<(i64, Vec<Recorded>), LabError> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .start_paused(true)
@@ -56,7 +84,7 @@ async fn run_until(t0: Instant, ms: u64) {
     }
 }
 
-async fn run(loaded: &Loaded, j: Jitter) -> Result<Vec<Actual>, LabError> {
+async fn run(loaded: &Loaded, j: Jitter) -> Result<(i64, Vec<Recorded>), LabError> {
     let script = &loaded.script;
     let fail = |problem: String| LabError::Script {
         file: format!("{}.json", script.name),
@@ -143,14 +171,16 @@ async fn run(loaded: &Loaded, j: Jitter) -> Result<Vec<Actual>, LabError> {
         .await
         .map_err(|e| fail(format!("reading episodes: {e}")))?;
     episodes.sort_by_key(|e| e.started_at);
-    Ok(episodes
-        .into_iter()
-        .map(|e| Actual {
-            started_ms: e.started_at - epoch,
-            kind: e.kind,
-            culprit: e.verdict.culprit,
-            sub_cause: e.verdict.sub_cause,
-            confidence: e.verdict.confidence,
-        })
-        .collect())
+    let mut out = Vec::with_capacity(episodes.len());
+    for e in episodes {
+        let id =
+            e.id.ok_or_else(|| fail("a stored episode has no id".into()))?;
+        let (episode, seconds) = store
+            .episode(id)
+            .await
+            .map_err(|err| fail(format!("reading episode {id:?}: {err}")))?
+            .ok_or_else(|| fail(format!("episode {id:?} vanished")))?;
+        out.push(Recorded { episode, seconds });
+    }
+    Ok((epoch, out))
 }

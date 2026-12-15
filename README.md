@@ -42,7 +42,7 @@ The release also has `netlantern-<version>-x64.exe`, the standalone program with
 
 ![The dashboard on a phone](docs/screenshots/phone.png)
 
-**Flight recorder (in progress).** A recorder is being built that checks your link, router and internet every second and groups failures into episodes, so it can say which layer failed first. For now it runs behind the scenes and is read only through the local API (`/api/recorder/...`); there is no screen for it yet. It contacts `1.1.1.1`, `8.8.8.8`, the captive-portal URL and `www.microsoft.com` (a DNS lookup), plus the router and the hops on the route to `1.1.1.1`. Nothing is uploaded. It needs no admin rights and never scans for Wi-Fi networks.
+**Recorder.** The flight recorder checks your link, router and internet every second and groups failures into episodes, so it can say which layer failed first. The Recorder screen shows the last 24 hours as a strip (time with no recording is hatched), totals by likely cause, and a list of the episodes, outages and slow or lossy stretches marked apart. Open an episode to read what the recorder concluded in plain words, the evidence behind it and a chart of the second-by-second checks. The free build keeps 24 hours on screen; episodes are stored for 30 days. `--demo` opens with a recorded day, so the screen has something to show. The recorder contacts `1.1.1.1`, `8.8.8.8`, the captive-portal URL and `www.microsoft.com` (a DNS lookup), plus the router and the hops on the route to `1.1.1.1`. Nothing is uploaded. It needs no admin rights and never scans for Wi-Fi networks.
 
 Settings holds phone access, the update check, start at login, debug info and data deletion.
 
