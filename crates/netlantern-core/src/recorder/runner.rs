@@ -44,7 +44,7 @@ use netlantern_platform::{Interface, InterfaceKind, LinkEvent, NetIo, Platform, 
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
-use tokio::time::MissedTickBehavior;
+use tokio::time::{Instant, MissedTickBehavior};
 
 use super::assess::assess;
 use super::config::{ms, RecorderConfig, RecorderRetention};
@@ -588,6 +588,7 @@ impl Inner {
 
     async fn tick(&self, st: &mut LoopState) {
         let now = self.clock.now_ms();
+        let began = Instant::now();
 
         // 1. A wall-clock gap (sleep): cut any open episode there.
         if st
@@ -636,8 +637,9 @@ impl Inner {
         }
         self.poll_trace(st, now);
 
-        // 4. Probes, and the interface read, all at once: a tick never takes
-        // longer than one probe timeout.
+        // 4. Probes, and the interface read, all at once: they take at most
+        // one probe timeout. The router's ARP fallback runs after them, in
+        // what is left of the second.
         let cfg = &self.cfg;
         let wifi_due = kind == LinkKind::Wifi
             && (due(st.last_wifi, now, cfg.rssi_every)
@@ -653,16 +655,7 @@ impl Inner {
             None => (&[], None),
         };
         let (platform, netio, faults) = (&*self.platform, &*self.netio, &self.faults);
-        let (
-            read,
-            (router, router_pinged),
-            upstream,
-            isp,
-            (internet, internet_pinged),
-            dns,
-            wifi,
-            portal,
-        ) = tokio::join!(
+        let (read, router, upstream, isp, (internet, internet_pinged), dns, wifi, portal) = tokio::join!(
             async {
                 if read_due {
                     self.read_interface().await
@@ -670,7 +663,7 @@ impl Inner {
                     Read::Skipped
                 }
             },
-            probe::router(platform, faults, gateway, !st.gateway_answered_ping, cfg),
+            probe::ping(platform, faults, gateway, cfg),
             join_all(
                 upstream_ips
                     .iter()
@@ -714,6 +707,16 @@ impl Inner {
                 }
             },
         );
+
+        // The router's ARP fallback, never alongside the pings: on Windows an
+        // ARP request makes the pings sent with it fail.
+        let router_pinged = matches!(router, Probe::Answered { .. });
+        let router = if router_pinged || st.gateway_answered_ping {
+            router
+        } else {
+            let left = cfg.tick.saturating_sub(began.elapsed());
+            probe::router_arp(platform, faults, gateway, left.min(cfg.probe_timeout)).await
+        };
 
         // 5. What the interface read says (see the module docs).
         let read_ok = matches!(read, Read::Iface(_));
