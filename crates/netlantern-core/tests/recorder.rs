@@ -62,6 +62,12 @@ struct Net {
     traces: AtomicUsize,
     /// While false the laptop has no network: no interface, nothing answers.
     connected: AtomicBool,
+    /// As on Windows: a ping that overlaps an ARP request fails.
+    arp_breaks_pings: AtomicBool,
+    arps_started: AtomicUsize,
+    arps_in_flight: AtomicUsize,
+    /// Pings that overlapped an ARP request.
+    overlaps: AtomicUsize,
 }
 
 impl Net {
@@ -77,6 +83,10 @@ impl Net {
             connected: AtomicBool::new(true),
             traces: AtomicUsize::new(0),
             iface_error: AtomicBool::new(false),
+            arp_breaks_pings: AtomicBool::new(false),
+            arps_started: AtomicUsize::new(0),
+            arps_in_flight: AtomicUsize::new(0),
+            overlaps: AtomicUsize::new(0),
         }
     }
 
@@ -120,11 +130,20 @@ impl Platform for Net {
         if self.hang_ping.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }
-        if self.is_silent(ip) {
+        let arps_before = self.arps_started.load(Ordering::SeqCst);
+        let arp_busy = self.arps_in_flight.load(Ordering::SeqCst) > 0;
+        let reply = if self.is_silent(ip) {
             tokio::time::sleep(t).await;
+            Ok(None)
+        } else {
+            self.sim.ping(ip, t).await
+        };
+        let overlapped = arp_busy || self.arps_started.load(Ordering::SeqCst) != arps_before;
+        if overlapped && self.arp_breaks_pings.load(Ordering::SeqCst) {
+            self.overlaps.fetch_add(1, Ordering::SeqCst);
             return Ok(None);
         }
-        self.sim.ping(ip, t).await
+        reply
     }
     async fn ping_ttl(
         &self,
@@ -149,6 +168,12 @@ impl Platform for Net {
         self.check()?;
         if self.is_silent(ip) {
             return Ok(None);
+        }
+        if self.arp_breaks_pings.load(Ordering::SeqCst) {
+            self.arps_started.fetch_add(1, Ordering::SeqCst);
+            self.arps_in_flight.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            self.arps_in_flight.fetch_sub(1, Ordering::SeqCst);
         }
         self.sim.arp_resolve(ip, t).await
     }
@@ -654,6 +679,40 @@ async fn a_router_that_ignores_ping_is_not_an_outage() {
     let mut r = rig("router-silent").await;
     r.start();
     r.run_until(140).await;
+    assert!(r.episodes().await.is_empty());
+    assert_eq!(started_events(&r.drain()), 0);
+    let recent = r.recorder.recent();
+    assert!(recent.len() > 100);
+    assert!(recent
+        .iter()
+        .all(|s| matches!(s.router, Probe::Answered { .. })));
+    r.stop().await;
+}
+
+/// On Windows an ARP request makes the pings sent alongside it fail, which
+/// once read as a short ISP outage at every start.
+#[tokio::test(start_paused = true)]
+async fn the_router_arp_never_overlaps_a_ping_at_start() {
+    let mut r = rig_json(&isp_down(&[])).await;
+    r.net.arp_breaks_pings.store(true, Ordering::SeqCst);
+    r.start();
+    r.run_until(30).await;
+    assert_eq!(r.net.overlaps.load(Ordering::SeqCst), 0);
+    assert!(r.episodes().await.is_empty());
+    assert_eq!(started_events(&r.drain()), 0);
+    r.stop().await;
+}
+
+/// A router that never answers ping is checked by ARP every second, still
+/// without breaking that second's other pings.
+#[tokio::test(start_paused = true)]
+async fn a_router_that_ignores_ping_is_checked_by_arp_without_breaking_pings() {
+    let mut r = rig("router-silent").await;
+    r.net.arp_breaks_pings.store(true, Ordering::SeqCst);
+    r.start();
+    r.run_until(140).await;
+    assert!(r.net.arps_started.load(Ordering::SeqCst) > 100);
+    assert_eq!(r.net.overlaps.load(Ordering::SeqCst), 0);
     assert!(r.episodes().await.is_empty());
     assert_eq!(started_events(&r.drain()), 0);
     let recent = r.recorder.recent();
