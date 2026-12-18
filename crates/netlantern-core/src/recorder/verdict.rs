@@ -19,6 +19,8 @@ use super::model::{
 #[derive(Clone, Copy, Debug)]
 pub struct EpisodeInput<'a> {
     pub seconds: &'a [Second],
+    /// When the episode started; `seconds` also hold the context before it.
+    pub started_at: i64,
     pub cut_by_gap: bool,
     pub isp_hop_known: bool,
     pub still_down: bool,
@@ -117,17 +119,26 @@ pub(crate) fn analyse<'a>(input: &EpisodeInput<'a>, cfg: &RecorderConfig) -> Ana
             let window = &run[..=i];
             let a = assess(window, cfg);
             for (layer, state) in a.faults() {
+                // A weak signal is context from before the start too (it
+                // opens no episode). Any other fault before the start belongs
+                // to the episode before this one, and nothing is backdated
+                // into it.
+                let context = state == LayerState::Degraded && layer == Layer::Link;
+                if !context && a.at < input.started_at {
+                    continue;
+                }
+                let floor = if context { i64::MIN } else { input.started_at };
                 match state {
                     LayerState::Failed => {
                         // Backdated to the first miss of the run that failed it.
                         let t = first_miss_at(window, layer).unwrap_or(a.at);
-                        failed.entry(layer).or_insert(t);
+                        failed.entry(layer).or_insert(t.max(floor));
                     }
                     LayerState::Degraded => {
                         // Backdated to the first slow or missed probe the
                         // loss window counted.
                         let t = first_degraded_at(window, layer, cfg).unwrap_or(a.at);
-                        degraded.entry(layer).or_insert(t);
+                        degraded.entry(layer).or_insert(t.max(floor));
                     }
                     _ => {}
                 }
@@ -393,6 +404,7 @@ mod tests {
     fn run(seconds: &[Second], isp_hop_known: bool) -> (EpisodeKind, Verdict) {
         let input = EpisodeInput {
             seconds,
+            started_at: 0,
             cut_by_gap: false,
             isp_hop_known,
             still_down: false,
@@ -602,6 +614,7 @@ mod tests {
         let s = secs(&[("router", &format!("{} {}", r("ok", 10), r("miss", 5)))]);
         let input = EpisodeInput {
             seconds: &s,
+            started_at: 0,
             cut_by_gap: true,
             isp_hop_known: false,
             still_down: false,
@@ -992,6 +1005,7 @@ mod tests {
         ]);
         let input = EpisodeInput {
             seconds: &s,
+            started_at: 0,
             cut_by_gap: false,
             isp_hop_known: false,
             still_down: true,
@@ -1029,11 +1043,50 @@ mod tests {
         );
     }
 
+    /// A router reboot: the router is down, comes back, and the Wi-Fi drops
+    /// once more as it finishes booting. The second episode's context still
+    /// holds the first one's failures; they are not its cause.
+    #[test]
+    fn a_failure_from_before_the_start_is_not_the_cause() {
+        let s = secs(&[
+            ("link", &format!("{} {} up", r("up", 30), r("down", 5))),
+            (
+                "router",
+                &format!("{} {} {} ok", r("miss", 20), r("ok", 10), r("miss", 5)),
+            ),
+            (
+                "internet",
+                &format!("{} {} {} ok", r("miss", 20), r("ok", 10), r("miss", 5)),
+            ),
+        ]);
+        let input = EpisodeInput {
+            seconds: &s,
+            started_at: 30_000,
+            cut_by_gap: false,
+            isp_hop_known: false,
+            still_down: false,
+        };
+        let (kind, v) = judge(&input, &RecorderConfig::default());
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::WifiConnection);
+        assert!(
+            v.evidence.iter().all(|e| e.at >= 30_000),
+            "{:?}",
+            v.evidence
+        );
+        assert!(
+            texts(&v).contains(&"Everything answered again after 5 s.".to_string()),
+            "{:?}",
+            texts(&v)
+        );
+    }
+
     #[test]
     fn evidence_lines_matches_judge() {
         let s = secs(&[("router", &down5()), ("internet", &down5())]);
         let input = EpisodeInput {
             seconds: &s,
+            started_at: 0,
             cut_by_gap: false,
             isp_hop_known: false,
             still_down: false,

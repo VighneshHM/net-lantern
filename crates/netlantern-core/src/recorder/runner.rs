@@ -890,6 +890,7 @@ impl Inner {
                     st.portal_checked = false;
                     let input = EpisodeInput {
                         seconds: &seconds,
+                        started_at,
                         cut_by_gap,
                         isp_hop_known: seconds.iter().any(|s| s.isp != Probe::NotProbed),
                         still_down,
