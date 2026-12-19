@@ -68,6 +68,12 @@ struct Net {
     arps_in_flight: AtomicUsize,
     /// Pings that overlapped an ARP request.
     overlaps: AtomicUsize,
+    /// Hops that answer only every n-th ping (a carrier capping pings).
+    throttled: Mutex<std::collections::HashMap<Ipv4Addr, (usize, usize)>>,
+    /// Pings sent per address while recording.
+    pings: Mutex<std::collections::HashMap<Ipv4Addr, usize>>,
+    /// While true pings to 1.1.1.1 and 8.8.8.8 get no reply; TCP still works.
+    drop_internet_pings: AtomicBool,
 }
 
 impl Net {
@@ -87,6 +93,9 @@ impl Net {
             arps_started: AtomicUsize::new(0),
             arps_in_flight: AtomicUsize::new(0),
             overlaps: AtomicUsize::new(0),
+            throttled: Mutex::new(std::collections::HashMap::new()),
+            pings: Mutex::new(std::collections::HashMap::new()),
+            drop_internet_pings: AtomicBool::new(false),
         }
     }
 
@@ -129,6 +138,24 @@ impl Platform for Net {
         self.check()?;
         if self.hang_ping.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
+        }
+        if self.recording.load(Ordering::SeqCst) {
+            *self.pings.lock().unwrap().entry(ip).or_default() += 1;
+        }
+        let throttled = self
+            .throttled
+            .lock()
+            .unwrap()
+            .get_mut(&ip)
+            .map(|(every, n)| {
+                *n += 1;
+                (*n - 1) % *every != 0
+            });
+        let dropped = self.drop_internet_pings.load(Ordering::SeqCst)
+            && (ip == self::ip("1.1.1.1") || ip == self::ip("8.8.8.8"));
+        if throttled == Some(true) || dropped {
+            tokio::time::sleep(t).await;
+            return Ok(None);
         }
         let arps_before = self.arps_started.load(Ordering::SeqCst);
         let arp_busy = self.arps_in_flight.load(Ordering::SeqCst) > 0;
@@ -720,6 +747,74 @@ async fn a_router_that_ignores_ping_is_checked_by_arp_without_breaking_pings() {
     assert!(recent
         .iter()
         .all(|s| matches!(s.router, Probe::Answered { .. })));
+    r.stop().await;
+}
+
+/// A mobile carrier's network: a private carrier hop, then the ISP hop.
+fn carrier() -> String {
+    let mut v: serde_json::Value =
+        serde_json::from_str(&scenario_json("recorder-cgnat-isp-down")).unwrap();
+    v["timeline"] = serde_json::json!([]);
+    v["route"] = serde_json::json!([
+        {"ip": "192.168.193.209", "ping_ms": 30},
+        {"ip": "100.64.12.1", "ping_ms": 35},
+        {"ip": "203.0.113.9", "ping_ms": 40}
+    ]);
+    v["internet"].as_array_mut().unwrap().push(
+        serde_json::json!({"ip": "192.168.193.209", "ping_ms": 30, "ttl": 254, "open_ports": []}),
+    );
+    v.to_string()
+}
+
+/// A carrier that caps pings: its hops answer the odd ping (so the trace
+/// keeps them) but only one in five of the recorder's. On a working line they
+/// are dropped from the route and no longer pinged.
+#[tokio::test(start_paused = true)]
+async fn hops_that_mostly_ignore_ping_on_a_working_line_are_dropped() {
+    let mut r = rig_json(&carrier()).await;
+    for hop in ["192.168.193.209", "100.64.12.1"] {
+        r.net.throttled.lock().unwrap().insert(ip(hop), (5, 0));
+    }
+    r.start();
+    r.run_until(25).await;
+    let path = r.recorder.status().path.expect("traced");
+    assert_eq!(path.upstream, vec![ip("192.168.193.209")]);
+    assert_eq!(path.isp, Some(ip("100.64.12.1")));
+
+    r.run_until(150).await;
+    let path = r.recorder.status().path.expect("traced");
+    assert!(path.upstream.is_empty(), "{path:?}");
+    assert_eq!(path.isp, None);
+    let pinged = |r: &Rig| {
+        let p = r.net.pings.lock().unwrap();
+        (
+            p.get(&ip("192.168.193.209")).copied(),
+            p.get(&ip("100.64.12.1")).copied(),
+        )
+    };
+    let before = pinged(&r);
+    r.run_until(250).await;
+    assert_eq!(pinged(&r), before, "dropped hops are still pinged");
+    assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
+    assert_eq!(started_events(&r.drain()), 0);
+    r.stop().await;
+}
+
+/// Internet pings lost for two seconds in a row while TCP still connects
+/// (pings capped or dropped on the way) are no outage.
+#[tokio::test(start_paused = true)]
+async fn lost_internet_pings_while_tcp_works_are_no_outage() {
+    let mut r = rig("home").await;
+    r.start();
+    for at in [40, 70, 100] {
+        r.run_until(at).await;
+        r.net.drop_internet_pings.store(true, Ordering::SeqCst);
+        r.run_until(at + 2).await;
+        r.net.drop_internet_pings.store(false, Ordering::SeqCst);
+    }
+    r.run_until(160).await;
+    assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
+    assert_eq!(started_events(&r.drain()), 0);
     r.stop().await;
 }
 
