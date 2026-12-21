@@ -49,7 +49,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use super::assess::assess;
 use super::config::{ms, RecorderConfig, RecorderRetention};
 use super::model::{Episode, Layer, LayerState, LinkKind, LinkSnapshot, Probe, Second};
-use super::path::{needs_retrace, trace, RoutePath};
+use super::path::{needs_retrace, trace, HopEcho, RoutePath};
 use super::probe;
 use super::tracker::{EpisodeTracker, TrackerOutput};
 use super::verdict::{judge, EpisodeInput};
@@ -209,6 +209,8 @@ struct LoopState {
     /// The trace in progress started while the internet layer was failing.
     trace_while_failing: bool,
     isp_silent_since: Option<i64>,
+    /// How the route's hops answer while the internet works.
+    hop_echo: HopEcho,
     portal_due: bool,
     /// The portal was checked in the episode now open.
     portal_checked: bool,
@@ -241,6 +243,7 @@ impl LoopState {
             tracing: None,
             trace_while_failing: false,
             isp_silent_since: None,
+            hop_echo: HopEcho::default(),
             portal_due: false,
             portal_checked: false,
             bucket_start: None,
@@ -459,6 +462,7 @@ impl Inner {
         st.bssid = None;
         st.path = None;
         st.isp_silent_since = None;
+        st.hop_echo = HopEcho::default();
         st.portal_due = false;
         st.portal_checked = false;
         st.bucket_start = None;
@@ -540,6 +544,7 @@ impl Inner {
                     }
                 }
             }
+            let path = st.hop_echo.filter(path, now);
             lock(&self.status).path = Some(path.clone());
             st.path = Some(path);
         }
@@ -552,6 +557,35 @@ impl Inner {
         };
         if retrace {
             self.start_trace(st, now);
+        }
+    }
+
+    /// Records how the route's hops answered in a second the internet
+    /// answered, and drops from the route those that mostly do not.
+    fn note_hop_echo(&self, st: &mut LoopState, upstream: &[Probe], isp: Probe, now: i64) {
+        let Some(path) = &st.path else {
+            return;
+        };
+        let mut dropped = false;
+        let hops = path
+            .upstream
+            .iter()
+            .zip(upstream)
+            .map(|(hop, probe)| (*hop, *probe))
+            .chain(path.isp.map(|hop| (hop, isp)));
+        for (hop, probe) in hops {
+            if probe != Probe::NotProbed {
+                let answered = matches!(probe, Probe::Answered { .. });
+                if st.hop_echo.note(hop, answered, now) {
+                    tracing::info!(%hop, "a hop on the route mostly ignores pings; it is no longer pinged");
+                    dropped = true;
+                }
+            }
+        }
+        if dropped {
+            let path = st.hop_echo.filter(path.clone(), now);
+            lock(&self.status).path = Some(path.clone());
+            st.path = Some(path);
         }
     }
 
@@ -678,7 +712,13 @@ impl Inner {
             async {
                 match turn {
                     Some(i) => {
-                        let missed = st.internet_missed.get(i).copied().unwrap_or(false);
+                        // A TCP check joins the ping when this target's last
+                        // ping went unanswered (it may block ping), and right
+                        // after any internet miss: pings can be lost on the
+                        // way while the internet works, and two lost in a row
+                        // are no outage unless TCP fails too.
+                        let missed = st.internet_missed.get(i).copied().unwrap_or(false)
+                            || st.internet_failed;
                         probe::internet(platform, faults, cfg.internet_targets[i], missed, cfg)
                             .await
                     }
@@ -811,6 +851,9 @@ impl Inner {
                 st.isp_silent_since.get_or_insert(now);
             }
             _ => st.isp_silent_since = None,
+        }
+        if internet_answered {
+            self.note_hop_echo(st, &upstream, isp, now);
         }
         let link = match kind {
             LinkKind::Wifi => LinkSnapshot {
