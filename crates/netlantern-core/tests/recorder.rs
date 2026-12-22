@@ -888,7 +888,7 @@ async fn a_dead_internet_target_while_the_other_answers_is_no_episode() {
 /// before, though one of them was set aside first.
 #[tokio::test(start_paused = true)]
 async fn both_internet_targets_dead_is_still_an_outage() {
-    let mut r = rig("home").await;
+    let r = rig("home").await;
     r.net.dead.lock().unwrap().insert(ip("1.1.1.1"));
     r.start();
     r.run_until(100).await;
