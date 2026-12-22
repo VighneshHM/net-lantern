@@ -14,7 +14,7 @@ Result: 2026-12-16, all reads fine. The strip, legend, totals, a Router outage (
 
 2. **Run the real build for a day, read the strip and check an episode against what you saw.**
 
-Result:
+Result: 2026-12-19 and 2026-12-22, two runs on the author's home line. The 19 Dec run stored about 53 "wider internet" episodes, none of them a real drop; they came from scattered single lost pings to 1.1.1.1 and 8.8.8.8, and one 2 s ISP verdict at high confidence came while the router was missing pings too. PR 17 fixed both: lost internet pings count as loss only when a TCP check fails beside them, and a verdict drops to medium confidence when a lower layer also missed pings. The 22 Dec run (12:31 to 17:31, on that build) stored no episodes, against 39 on 19 Dec in the same hours, and router, ISP-hop and DNS checks lost nothing. Reading its aggregates showed the internet layer losing exactly half its checks: on this line 1.1.1.1 had stopped answering ping and TCP while 8.8.8.8 worked, which held one slow-or-lossy episode open all afternoon (an open episode is not stored when the app stops). PR 18 sets such a target aside for a while (spec 14.5). The day run was cut to these two runs for the release; a full day on the final build is left for the next checkpoint.
 
 3. **Repeat the 8b runbook cases the network allows** ([docs/lab/runbook.md](../lab/runbook.md); spec section 8: the runbook is repeated at every checkpoint). Log each run in [docs/lab/results.md](../lab/results.md).
 
