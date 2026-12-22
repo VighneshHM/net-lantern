@@ -7,6 +7,7 @@ mod model;
 mod path;
 mod probe;
 mod runner;
+mod targets;
 mod tracker;
 mod verdict;
 

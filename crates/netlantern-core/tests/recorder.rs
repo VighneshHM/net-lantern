@@ -76,6 +76,11 @@ struct Net {
     drop_internet_pings: AtomicBool,
     /// Internet pings dropped by `drop_internet_pings`.
     pings_dropped: AtomicUsize,
+    /// Addresses that answer neither ping nor TCP (a target blocked or
+    /// misrouted on this line).
+    dead: Mutex<HashSet<Ipv4Addr>>,
+    /// TCP probes sent per address while recording.
+    tcps: Mutex<std::collections::HashMap<Ipv4Addr, usize>>,
 }
 
 impl Net {
@@ -99,6 +104,8 @@ impl Net {
             pings: Mutex::new(std::collections::HashMap::new()),
             drop_internet_pings: AtomicBool::new(false),
             pings_dropped: AtomicUsize::new(0),
+            dead: Mutex::new(HashSet::new()),
+            tcps: Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -159,7 +166,8 @@ impl Platform for Net {
         if dropped {
             self.pings_dropped.fetch_add(1, Ordering::SeqCst);
         }
-        if throttled == Some(true) || dropped {
+        let dead = self.dead.lock().unwrap().contains(&ip);
+        if throttled == Some(true) || dropped || dead {
             tokio::time::sleep(t).await;
             return Ok(None);
         }
@@ -221,6 +229,13 @@ impl Platform for Net {
     ) -> Result<TcpProbe, PlatformError> {
         self.note(ip);
         self.check()?;
+        if self.recording.load(Ordering::SeqCst) {
+            *self.tcps.lock().unwrap().entry(ip).or_default() += 1;
+        }
+        if self.dead.lock().unwrap().contains(&ip) {
+            tokio::time::sleep(t).await;
+            return Ok(TcpProbe::Filtered);
+        }
         self.sim.tcp_probe(ip, port, t).await
     }
     async fn wifi_current(&self) -> Result<Option<WifiConnection>, PlatformError> {
@@ -821,6 +836,71 @@ async fn lost_internet_pings_while_tcp_works_are_no_outage() {
     r.run_until(160).await;
     assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
     assert_eq!(started_events(&r.drain()), 0);
+    r.stop().await;
+}
+
+/// One of the two internet targets is unreachable on this line (no ping, no
+/// TCP) while the other works: the internet is fine, so no episode. The dead
+/// target is soon checked only now and then.
+#[tokio::test(start_paused = true)]
+async fn a_dead_internet_target_while_the_other_answers_is_no_episode() {
+    let mut r = rig("home").await;
+    r.net.dead.lock().unwrap().insert(ip("1.1.1.1"));
+    r.start();
+    r.run_until(60).await;
+    let early = r
+        .net
+        .pings
+        .lock()
+        .unwrap()
+        .get(&ip("1.1.1.1"))
+        .copied()
+        .unwrap_or(0);
+    r.run_until(600).await;
+    assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
+    assert_eq!(started_events(&r.drain()), 0);
+    let dead = r
+        .net
+        .pings
+        .lock()
+        .unwrap()
+        .get(&ip("1.1.1.1"))
+        .copied()
+        .unwrap_or(0);
+    let live = r
+        .net
+        .pings
+        .lock()
+        .unwrap()
+        .get(&ip("8.8.8.8"))
+        .copied()
+        .unwrap_or(0);
+    assert!(
+        dead - early <= 10,
+        "1.1.1.1 pinged {} times after the first minute",
+        dead - early
+    );
+    assert!(live >= 500, "8.8.8.8 pinged only {live} times");
+    r.stop().await;
+}
+
+/// Both targets going dead is still an internet outage, found as fast as
+/// before, though one of them was set aside first.
+#[tokio::test(start_paused = true)]
+async fn both_internet_targets_dead_is_still_an_outage() {
+    let r = rig("home").await;
+    r.net.dead.lock().unwrap().insert(ip("1.1.1.1"));
+    r.start();
+    r.run_until(100).await;
+    r.net.dead.lock().unwrap().insert(ip("8.8.8.8"));
+    r.run_until(130).await;
+    r.net.dead.lock().unwrap().clear();
+    r.run_until(200).await;
+    let eps = r.episodes().await;
+    assert_eq!(eps.len(), 1, "{eps:#?}");
+    assert_eq!(eps[0].kind, EpisodeKind::Outage);
+    let start = r.rel(eps[0].started_at);
+    assert!((100_000..=103_000).contains(&start), "started at {start}");
     r.stop().await;
 }
 

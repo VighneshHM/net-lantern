@@ -51,6 +51,7 @@ use super::config::{ms, RecorderConfig, RecorderRetention};
 use super::model::{Episode, Layer, LayerState, LinkKind, LinkSnapshot, Probe, Second};
 use super::path::{needs_retrace, trace, HopEcho, RoutePath};
 use super::probe;
+use super::targets::Targets;
 use super::tracker::{EpisodeTracker, TrackerOutput};
 use super::verdict::{judge, EpisodeInput};
 use crate::diagnose::DiagnoseConfig;
@@ -193,7 +194,8 @@ struct LoopState {
     tracker: EpisodeTracker,
     gateway_answered_ping: bool,
     router_missed: bool,
-    internet_turn: usize,
+    /// Which internet target to check, and which are set aside.
+    targets: Targets,
     /// Per internet target: its last ping went unanswered, so try TCP
     /// alongside its next one.
     internet_missed: Vec<bool>,
@@ -232,7 +234,7 @@ impl LoopState {
             tracker: EpisodeTracker::new(cfg),
             gateway_answered_ping: false,
             router_missed: false,
-            internet_turn: 0,
+            targets: Targets::new(cfg.internet_targets.len()),
             internet_missed: vec![false; cfg.internet_targets.len()],
             internet_failed: false,
             tcp_until: None,
@@ -456,6 +458,7 @@ impl Inner {
         st.gateway_answered_ping = false;
         st.router_missed = false;
         st.internet_missed.iter_mut().for_each(|m| *m = false);
+        st.targets.reset();
         st.internet_failed = false;
         st.tcp_until = None;
         st.dns_next = false;
@@ -684,9 +687,7 @@ impl Inner {
                 || events.iter().any(is_wifi_event)
                 || st.wake_until.is_some());
         let dns_due = st.dns_next || due(st.last_dns, now, cfg.dns_every);
-        let turn = (!cfg.internet_targets.is_empty())
-            .then(|| st.internet_turn % cfg.internet_targets.len());
-        st.internet_turn = st.internet_turn.wrapping_add(1);
+        let turn = st.targets.pick(now);
         let portal_due = std::mem::take(&mut st.portal_due);
         let (upstream_ips, isp_ip): (&[Ipv4Addr], Option<Ipv4Addr>) = match &st.path {
             Some(p) => (&p.upstream, p.isp),
@@ -851,6 +852,14 @@ impl Inner {
             st.tcp_until = Some(now.saturating_add(ms(cfg.loss_window)));
         }
         let internet_answered = matches!(internet, Probe::Answered { .. });
+        if let Some(i) = turn {
+            // A target that fails while another answers is set aside (see
+            // `targets.rs`): blocked or misrouted on this line alone.
+            if st.targets.note(i, internet_answered, now) == Some(3) {
+                let target = cfg.internet_targets[i];
+                tracing::info!(%target, "an internet target fails while another answers; it is checked less often");
+            }
+        }
         if internet_answered && st.internet_failed {
             // Check DNS right after the internet comes back.
             st.dns_next = true;
