@@ -2,7 +2,7 @@
 
 Net Lantern shows what's on your Wi-Fi and, when the internet breaks, which layer broke and what to try, all on your own laptop with no account and nothing uploaded.
 
-Version 0.1.0. Windows 11. Website: <https://vighneshhm.github.io/net-lantern/>
+Version 0.2.0. Windows 11. Website: <https://vighneshhm.github.io/net-lantern/>
 
 ![The Net Lantern dashboard](docs/screenshots/dashboard.png)
 
@@ -80,7 +80,7 @@ While Net Lantern runs and is connected to a scanned network, it contacts the in
 - when that ping gets no reply, a TCP connect to `1.1.1.1:443`, closed straight away;
 - a DNS A query for `www.microsoft.com` to the first system DNS server every 60 s.
 
-The flight recorder adds its own probes while it runs: every second it pings the router, the hops on the route up to and including the ISP's first hop, and `1.1.1.1` or `8.8.8.8` in turn (a TCP connect to port 443 when ping is blocked); every 2 s it sends a DNS A query for `www.microsoft.com` to the interface's first DNS server (the local resolver); it traces the route to find those hops, and runs the captive-portal check when it joins a network and once per episode. Nothing is uploaded: what it records stays on this PC. Nothing else leaves the LAN on a schedule. Starred-device checks only contact the device's own IP (HTTP checks only private LAN addresses, accepting self-signed certificates). No scan data, device data or identifiers are sent. The one-shot modes (`--scan-once`, `--diagnose-once`, `--wifi-once`) do not monitor. Monitoring stops while the laptop sleeps or leaves the network, and starts again by itself when it is back; the graph shows that stretch as a break, not an outage.
+The flight recorder adds its own probes while it runs: every second it pings the router, the hops on the route up to and including the ISP's first hop, and `1.1.1.1` or `8.8.8.8` in turn (with a TCP connect to port 443 when ping is blocked, and for 10 s after a lost ping); every 2 s it sends a DNS A query for `www.microsoft.com` to the interface's first DNS server (the local resolver); it traces the route to find those hops, and runs the captive-portal check when it joins a network and once per episode. Nothing is uploaded: what it records stays on this PC. Nothing else leaves the LAN on a schedule. Starred-device checks only contact the device's own IP (HTTP checks only private LAN addresses, accepting self-signed certificates). No scan data, device data or identifiers are sent. The one-shot modes (`--scan-once`, `--diagnose-once`, `--wifi-once`) do not monitor. Monitoring stops while the laptop sleeps or leaves the network, and starts again by itself when it is back; the graph shows that stretch as a break, not an outage.
 
 ### The update check
 
@@ -97,6 +97,8 @@ The recorder's verdicts are tested against a simulated fault lab: 27 scripted fa
 ```
 cargo run -p xtask -- recorder-bench --runs 30
 ```
+
+On real networks, the author's runs with a known cause are logged in [docs/lab/results.md](docs/lab/results.md): so far 5 runs, 5 correct, 0 wrong ISP-side verdicts. That is too few to claim an accuracy; the target is at least 30 runs with at least 90% correct and no wrong ISP verdicts. `cargo run -p xtask -- lab-tally` counts them.
 
 Measured on real networks: not yet measured. The cases to run are in [docs/lab/runbook.md](docs/lab/runbook.md); results are logged in `docs/lab/results.md` and totalled with `cargo run -p xtask -- lab-tally`.
 

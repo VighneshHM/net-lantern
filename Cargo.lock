@@ -1094,7 +1094,7 @@ checksum = "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b"
 
 [[package]]
 name = "netlantern"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "clap",
@@ -1118,7 +1118,7 @@ dependencies = [
 
 [[package]]
 name = "netlantern-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -1134,7 +1134,7 @@ dependencies = [
 
 [[package]]
 name = "netlantern-lab"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "netlantern-core",
  "netlantern-platform",
@@ -1147,7 +1147,7 @@ dependencies = [
 
 [[package]]
 name = "netlantern-platform"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "hickory-proto",
@@ -1167,7 +1167,7 @@ dependencies = [
 
 [[package]]
 name = "netlantern-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -2892,7 +2892,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "csv",
  "serde_json",

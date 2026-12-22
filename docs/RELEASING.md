@@ -23,6 +23,8 @@ feature -> test -> main
 1. Build from `test` and run the phase checkpoint on it. Fill in every `Result:` line in `docs/checkpoints/phase-X.md`. If something fails, fix it through a normal feature pull request into `test`.
 2. On a branch from `test` (`release/0.2.0`), make the version commit:
    - set `version` in `Cargo.toml` (`[workspace.package]`) and in `apps/desktop/src-tauri/Cargo.toml`;
+   - run `cargo update --workspace` at the root and in `apps/desktop/src-tauri` so both lockfiles carry the new version;
+   - set the tag in the demo's update check in `scenarios/home.json` (a test fails until it matches);
    - rename `## Unreleased` in `CHANGELOG.md` to `## 0.2.0`, and add a fresh empty `## Unreleased` above it;
    - leave `"version"` out of `tauri.conf.json` (the release check rejects it).
 3. Open that branch as a pull request into `test` and merge it.
