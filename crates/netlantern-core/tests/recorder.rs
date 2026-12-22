@@ -74,6 +74,8 @@ struct Net {
     pings: Mutex<std::collections::HashMap<Ipv4Addr, usize>>,
     /// While true pings to 1.1.1.1 and 8.8.8.8 get no reply; TCP still works.
     drop_internet_pings: AtomicBool,
+    /// Internet pings dropped by `drop_internet_pings`.
+    pings_dropped: AtomicUsize,
 }
 
 impl Net {
@@ -96,6 +98,7 @@ impl Net {
             throttled: Mutex::new(std::collections::HashMap::new()),
             pings: Mutex::new(std::collections::HashMap::new()),
             drop_internet_pings: AtomicBool::new(false),
+            pings_dropped: AtomicUsize::new(0),
         }
     }
 
@@ -153,6 +156,9 @@ impl Platform for Net {
             });
         let dropped = self.drop_internet_pings.load(Ordering::SeqCst)
             && (ip == self::ip("1.1.1.1") || ip == self::ip("8.8.8.8"));
+        if dropped {
+            self.pings_dropped.fetch_add(1, Ordering::SeqCst);
+        }
         if throttled == Some(true) || dropped {
             tokio::time::sleep(t).await;
             return Ok(None);
@@ -813,6 +819,26 @@ async fn lost_internet_pings_while_tcp_works_are_no_outage() {
         r.net.drop_internet_pings.store(false, Ordering::SeqCst);
     }
     r.run_until(160).await;
+    assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
+    assert_eq!(started_events(&r.drain()), 0);
+    r.stop().await;
+}
+
+/// Single internet pings lost now and then (two within ten seconds) while TCP
+/// connects are no episode: public hosts drop the odd ping.
+#[tokio::test(start_paused = true)]
+async fn scattered_lost_internet_pings_while_tcp_works_are_no_episode() {
+    let mut r = rig("home").await;
+    r.start();
+    for at in [40, 44, 47, 52, 55, 60, 63, 68, 71, 76] {
+        r.run_until(at).await;
+        r.net.drop_internet_pings.store(true, Ordering::SeqCst);
+        r.run_until_ms(at * 1000 + 1000).await;
+        r.net.drop_internet_pings.store(false, Ordering::SeqCst);
+    }
+    r.run_until(120).await;
+    let dropped = r.net.pings_dropped.load(Ordering::SeqCst);
+    assert!(dropped >= 8, "only {dropped} pings were dropped");
     assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
     assert_eq!(started_events(&r.drain()), 0);
     r.stop().await;

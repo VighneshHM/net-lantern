@@ -43,6 +43,7 @@ pub(crate) mod testutil {
             upstream: vec![],
             isp: Probe::NotProbed,
             internet: Probe::Answered { rtt_ms: 20.0 },
+            internet_tcp: false,
             dns: Probe::NotProbed,
             portal: None,
         }

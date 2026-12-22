@@ -7,7 +7,7 @@ use super::config::RecorderConfig;
 use super::model::{
     Culprit, EpisodeKind, Evidence, Layer, LinkKind, Missing, Probe, Second, SubCause, Verdict,
 };
-use super::verdict::{analyse, culprit_layer, roamed_near, Analysis, EpisodeInput};
+use super::verdict::{analyse, culprit_layer, missed_near, roamed_near, Analysis, EpisodeInput};
 
 /// The evidence lines for `verdict`, judged with the default recorder
 /// settings. `judge` builds the same lines with the episode's own settings.
@@ -230,7 +230,10 @@ fn below_lines(
         let quiet = a
             .assessment_at(at)
             .is_some_and(|x| x.discounted.contains(&layer));
-        let text = if quiet {
+        let missed = v.missing.contains(&Missing::LowerLayerMissed) && missed_near(a, layer, at);
+        let text = if missed {
+            format!("{name} also missed some pings at the same time.")
+        } else if quiet {
             // A hop that stopped answering pings while traffic still passed.
             format!("{name} didn't answer test pings reliably, though traffic still passed.")
         } else if unprobed(layer) {

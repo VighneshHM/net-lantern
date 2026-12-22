@@ -29,6 +29,7 @@ fn second(at: i64) -> Second {
         upstream: Vec::new(),
         isp: Probe::NotProbed,
         internet: Probe::NoAnswer,
+        internet_tcp: false,
         dns: Probe::NotProbed,
         portal: None,
     }

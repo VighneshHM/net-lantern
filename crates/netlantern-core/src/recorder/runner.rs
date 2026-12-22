@@ -198,6 +198,8 @@ struct LoopState {
     /// alongside its next one.
     internet_missed: Vec<bool>,
     internet_failed: bool,
+    /// Until then a TCP check joins every internet ping (after a miss).
+    tcp_until: Option<i64>,
     dns_next: bool,
     last_dns: Option<i64>,
     last_wifi: Option<i64>,
@@ -233,6 +235,7 @@ impl LoopState {
             internet_turn: 0,
             internet_missed: vec![false; cfg.internet_targets.len()],
             internet_failed: false,
+            tcp_until: None,
             dns_next: false,
             last_dns: None,
             last_wifi: None,
@@ -454,6 +457,7 @@ impl Inner {
         st.router_missed = false;
         st.internet_missed.iter_mut().for_each(|m| *m = false);
         st.internet_failed = false;
+        st.tcp_until = None;
         st.dns_next = false;
         st.last_dns = None;
         st.last_wifi = None;
@@ -688,6 +692,16 @@ impl Inner {
             Some(p) => (&p.upstream, p.isp),
             None => (&[], None),
         };
+        // A TCP check joins the internet ping when this target's last ping
+        // went unanswered (it may block ping), and for the loss window after
+        // any internet ping miss: pings can be lost on the way while the
+        // internet works, so a miss counts (towards an outage or towards
+        // loss) only when TCP failed with it.
+        let with_tcp = turn.is_some_and(|i| {
+            st.internet_missed.get(i).copied().unwrap_or(false)
+                || st.internet_failed
+                || st.tcp_until.is_some_and(|until| now < until)
+        });
         let (platform, netio, faults) = (&*self.platform, &*self.netio, &self.faults);
         let (read, router, upstream, isp, (internet, internet_pinged), dns, wifi, portal) = tokio::join!(
             async {
@@ -712,14 +726,7 @@ impl Inner {
             async {
                 match turn {
                     Some(i) => {
-                        // A TCP check joins the ping when this target's last
-                        // ping went unanswered (it may block ping), and right
-                        // after any internet miss: pings can be lost on the
-                        // way while the internet works, and two lost in a row
-                        // are no outage unless TCP fails too.
-                        let missed = st.internet_missed.get(i).copied().unwrap_or(false)
-                            || st.internet_failed;
-                        probe::internet(platform, faults, cfg.internet_targets[i], missed, cfg)
+                        probe::internet(platform, faults, cfg.internet_targets[i], with_tcp, cfg)
                             .await
                     }
                     None => (Probe::NotProbed, false),
@@ -840,6 +847,9 @@ impl Inner {
         if let Some(missed) = turn.and_then(|i| st.internet_missed.get_mut(i)) {
             *missed = !internet_pinged;
         }
+        if turn.is_some() && !internet_pinged {
+            st.tcp_until = Some(now.saturating_add(ms(cfg.loss_window)));
+        }
         let internet_answered = matches!(internet, Probe::Answered { .. });
         if internet_answered && st.internet_failed {
             // Check DNS right after the internet comes back.
@@ -877,6 +887,7 @@ impl Inner {
             upstream,
             isp,
             internet,
+            internet_tcp: with_tcp,
             dns,
             portal,
         };

@@ -81,6 +81,8 @@ export function subCauseText(s: SubCause): string {
 export function missingText(m: Missing): string {
   if (m === "asleep") return "This PC was asleep for part of it.";
   if (m === "mixed_evidence") return "A lower layer also failed later, so this is medium confidence.";
+  if (m === "lower_layer_missed")
+    return "A lower layer also missed some pings at the same time, so this is medium confidence.";
   return `The ${LAYER_WORDS[m.probes_missing]} wasn't checked for part of it.`;
 }
 
