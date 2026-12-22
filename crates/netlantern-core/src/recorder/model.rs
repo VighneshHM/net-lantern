@@ -56,6 +56,10 @@ pub struct Second {
     pub isp: Probe,
     /// 1.1.1.1 and 8.8.8.8 alternately, TCP 443 when ping is blocked.
     pub internet: Probe,
+    /// A TCP check ran alongside this second's internet ping, so a
+    /// `NoAnswer` there means both failed (see `assess`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internet_tcp: bool,
     /// `NotProbed` on seconds without a DNS check.
     pub dns: Probe,
     /// `Some(true)` when the captive-portal probe matched this second.
@@ -113,6 +117,8 @@ pub enum Missing {
     Asleep,
     ProbesMissing(Layer),
     MixedEvidence,
+    /// A layer below the culprit also missed pings as it failed.
+    LowerLayerMissed,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

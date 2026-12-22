@@ -66,6 +66,9 @@ describe("wording", () => {
     expect(missingText("mixed_evidence")).toBe(
       "A lower layer also failed later, so this is medium confidence.",
     );
+    expect(missingText("lower_layer_missed")).toBe(
+      "A lower layer also missed some pings at the same time, so this is medium confidence.",
+    );
   });
 
   it("writes the headline", () => {

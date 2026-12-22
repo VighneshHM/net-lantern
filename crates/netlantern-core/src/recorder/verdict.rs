@@ -252,6 +252,22 @@ fn decide(input: &EpisodeInput<'_>, a: &Analysis<'_>) -> Verdict {
         Layer::Dns => v.culprit = Culprit::Dns,
     }
 
+    // A router or hop below the culprit that also missed pings as it failed
+    // (too few in a row to fail it) is no proof that it kept working: a blip
+    // where the router misses too is no clear case against the ISP.
+    // A hop already ignoring pings while traffic passed (discounted) says
+    // nothing either way, and DNS failing while pings pass leaves them out.
+    let discounted = |l: &Layer| a.assessment_at(t).is_some_and(|x| x.discounted.contains(l));
+    if lowest <= Layer::Internet
+        && !v.missing.contains(&Missing::MixedEvidence)
+        && PING_LAYERS
+            .iter()
+            .any(|l| *l < lowest && !discounted(l) && missed_near(a, *l, t))
+    {
+        v.confidence = Confidence::Medium;
+        v.missing.push(Missing::LowerLayerMissed);
+    }
+
     // Layers at or below the culprit that went unprobed for more than 20%
     // of the episode (not its context before) lower the confidence.
     let episode: Vec<&Assessment> = a
@@ -281,6 +297,23 @@ fn decide(input: &EpisodeInput<'_>, a: &Analysis<'_>) -> Verdict {
         }
     }
     v
+}
+
+/// The pinged layers between this PC's link and the internet.
+const PING_LAYERS: [Layer; 3] = [Layer::Router, Layer::Upstream, Layer::Isp];
+
+/// Whether `layer` (a pinged layer) went unanswered within the timing
+/// tolerance of `t`.
+pub(crate) fn missed_near(a: &Analysis<'_>, layer: Layer, t: i64) -> bool {
+    a.seconds
+        .iter()
+        .filter(|s| (s.at - t).abs() <= a.tolerance_ms)
+        .any(|s| match layer {
+            Layer::Router => s.router == Probe::NoAnswer,
+            Layer::Upstream => s.upstream.contains(&Probe::NoAnswer),
+            Layer::Isp => s.isp == Probe::NoAnswer,
+            _ => false,
+        })
 }
 
 fn is_wifi_event(e: &LinkEvent) -> bool {
@@ -378,7 +411,8 @@ mod tests {
                     };
                     let probe = match *tok {
                         "ok" => Probe::Answered { rtt_ms: 10.0 },
-                        "miss" => Probe::NoAnswer,
+                        // "lost": a ping miss with TCP failing too.
+                        "miss" | "lost" => Probe::NoAnswer,
                         "slow" => Probe::Answered { rtt_ms: slow },
                         _ => Probe::NotProbed,
                     };
@@ -391,7 +425,10 @@ mod tests {
                         "router" => s.router = probe,
                         "upstream" => s.upstream = vec![probe],
                         "isp" => s.isp = probe,
-                        "internet" => s.internet = probe,
+                        "internet" => {
+                            s.internet = probe;
+                            s.internet_tcp = *tok == "lost";
+                        }
                         "dns" => s.dns = probe,
                         other => panic!("unknown layer {other}"),
                     }
@@ -816,7 +853,7 @@ mod tests {
             ("isp", &r("ok", 20)),
             (
                 "internet",
-                &format!("{} miss ok miss ok ok ok", r("ok", 13)),
+                &format!("{} lost ok lost ok ok ok", r("ok", 13)),
             ),
         ]);
         let (kind, v) = run(&s, true);
@@ -846,8 +883,8 @@ mod tests {
         isp[38] = "miss";
         isp[47] = "miss";
         let mut internet = vec!["ok"; 60];
-        internet[40] = "miss";
-        internet[43] = "miss";
+        internet[40] = "lost";
+        internet[43] = "lost";
         let s = secs(&[("isp", &isp.join(" ")), ("internet", &internet.join(" "))]);
         let (kind, v) = run(&s, true);
         assert_eq!(kind, EpisodeKind::Degradation);
@@ -1078,6 +1115,35 @@ mod tests {
             texts(&v).contains(&"Everything answered again after 5 s.".to_string()),
             "{:?}",
             texts(&v)
+        );
+    }
+
+    /// The router also missed pings as the ISP hop failed: no high-confidence
+    /// "ISP", and never "the router kept answering".
+    #[test]
+    fn a_router_that_missed_pings_as_the_isp_failed_lowers_the_confidence() {
+        let s = secs(&[
+            ("router", &format!("{} miss ok miss ok ok", r("ok", 10))),
+            ("isp", &format!("{} miss miss miss ok ok", r("ok", 10))),
+            ("internet", &format!("{} miss miss ok ok ok", r("ok", 10))),
+        ]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::Isp);
+        assert_eq!(v.confidence, Confidence::Medium);
+        assert!(
+            v.missing.contains(&Missing::LowerLayerMissed),
+            "{:?}",
+            v.missing
+        );
+        let t = texts(&v);
+        assert!(
+            t.contains(&"The router also missed some pings at the same time.".to_string()),
+            "{t:?}"
+        );
+        assert!(
+            !t.contains(&"The router kept answering.".to_string()),
+            "{t:?}"
         );
     }
 

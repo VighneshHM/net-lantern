@@ -62,7 +62,14 @@ pub fn assess(window: &[Second], cfg: &RecorderConfig) -> Assessment {
     states.insert(Layer::Link, link_state(last, cfg));
     states.insert(
         Layer::Router,
-        probe_state(window, |s| Some(s.router), cfg.router_slow_ms, loss_n, cfg),
+        probe_state(
+            window,
+            |s| Some(s.router),
+            cfg.router_slow_ms,
+            loss_n,
+            cfg,
+            |_| true,
+        ),
     );
     if !last.upstream.is_empty() {
         let hops = last.upstream.len();
@@ -74,6 +81,7 @@ pub fn assess(window: &[Second], cfg: &RecorderConfig) -> Assessment {
                     cfg.router_slow_ms,
                     loss_n,
                     cfg,
+                    |_| true,
                 )
             })
             .max_by_key(|st| severity(*st))
@@ -89,7 +97,14 @@ pub fn assess(window: &[Second], cfg: &RecorderConfig) -> Assessment {
     if isp_known {
         states.insert(
             Layer::Isp,
-            probe_state(window, |s| Some(s.isp), cfg.isp_slow_ms, loss_n, cfg),
+            probe_state(
+                window,
+                |s| Some(s.isp),
+                cfg.isp_slow_ms,
+                loss_n,
+                cfg,
+                |_| true,
+            ),
         );
     }
     states.insert(
@@ -100,6 +115,10 @@ pub fn assess(window: &[Second], cfg: &RecorderConfig) -> Assessment {
             cfg.internet_slow_ms,
             loss_n,
             cfg,
+            // Public hosts drop the odd ping while the internet works: a
+            // lost ping counts as loss only when a TCP check ran that second
+            // and failed too.
+            |s| s.internet_tcp,
         ),
     );
     states.insert(Layer::Dns, dns_state(window, cfg));
@@ -173,13 +192,16 @@ fn link_state(last: &Second, cfg: &RecorderConfig) -> LayerState {
 }
 
 /// Judges one probe layer. `pick` reads the layer's probe out of a second;
-/// `None` (a hop that was not there yet) counts as not probed.
+/// `None` (a hop that was not there yet) counts as not probed. A miss counts
+/// towards the loss threshold only in seconds `counts_loss` accepts; misses in
+/// a row fail the layer whatever it says.
 fn probe_state(
     window: &[Second],
     pick: impl Fn(&Second) -> Option<Probe>,
     slow_ms: f64,
     loss_n: usize,
     cfg: &RecorderConfig,
+    counts_loss: impl Fn(&Second) -> bool,
 ) -> LayerState {
     let probe = |s: &Second| pick(s).unwrap_or(Probe::NotProbed);
     let Some(last) = window.last() else {
@@ -198,11 +220,10 @@ fn probe_state(
     {
         return LayerState::Failed;
     }
-    let recent = window.iter().rev().take(loss_n).map(probe);
     let (mut lost, mut slow) = (0u32, 0u32);
-    for p in recent {
-        match p {
-            Probe::NoAnswer => lost += 1,
+    for s in window.iter().rev().take(loss_n) {
+        match probe(s) {
+            Probe::NoAnswer if counts_loss(s) => lost += 1,
             Probe::Answered { rtt_ms } if rtt_ms > slow_ms => slow += 1,
             _ => {}
         }
@@ -330,6 +351,25 @@ mod tests {
         // And with a healthy second after it.
         w.push(sec(10));
         assert_eq!(state(&w, Layer::Router), Some(LayerState::Ok));
+    }
+
+    /// Public internet hosts drop the odd ping while the internet works: a
+    /// lost ping counts as loss only when a TCP check ran that second and
+    /// failed too.
+    #[test]
+    fn an_internet_ping_miss_counts_as_loss_only_when_tcp_also_failed() {
+        let mut w: Vec<Second> = (0..10).map(sec).collect();
+        w[3].internet = Probe::NoAnswer;
+        w[7].internet = Probe::NoAnswer;
+        assert_eq!(state(&w, Layer::Internet), Some(LayerState::Ok));
+        w[3].internet_tcp = true;
+        w[7].internet_tcp = true;
+        assert_eq!(state(&w, Layer::Internet), Some(LayerState::Degraded));
+        // Two misses in a row still fail it, whatever was tried.
+        let mut w: Vec<Second> = (0..10).map(sec).collect();
+        w[8].internet = Probe::NoAnswer;
+        w[9].internet = Probe::NoAnswer;
+        assert_eq!(state(&w, Layer::Internet), Some(LayerState::Failed));
     }
 
     #[test]

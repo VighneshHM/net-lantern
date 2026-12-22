@@ -281,6 +281,7 @@ impl EpisodeTracker {
                 upstream: vec![],
                 isp: Probe::NotProbed,
                 internet: Probe::NotProbed,
+                internet_tcp: false,
                 dns: Probe::NotProbed,
                 portal: None,
             };
@@ -536,11 +537,12 @@ mod tests {
         });
         assert_eq!(started(&out), 50_000);
         // The lab's internet-lossy: the internet misses one second in three
-        // from 50 s. The second miss (53 s) makes it degraded; the first
-        // missed probe was at 50 s.
+        // from 50 s, TCP failing with it. The second miss (53 s) makes it
+        // degraded; the first missed probe was at 50 s.
         let (_, out) = run_with(&cfg, 160, |s, x| {
             if (50..110).contains(&s) && (s - 50) % 3 == 0 {
                 x.internet = Probe::NoAnswer;
+                x.internet_tcp = true;
             }
         });
         assert_eq!(started(&out), 50_000);

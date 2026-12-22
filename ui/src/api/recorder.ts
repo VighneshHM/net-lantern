@@ -84,7 +84,11 @@ export type SubCause = "access_point_went_away" | "this_pc_disconnected";
 
 export type Confidence = "high" | "medium";
 
-export type Missing = "asleep" | { probes_missing: RecorderLayer } | "mixed_evidence";
+export type Missing =
+  | "asleep"
+  | { probes_missing: RecorderLayer }
+  | "mixed_evidence"
+  | "lower_layer_missed";
 
 export interface Evidence {
   at: number;
