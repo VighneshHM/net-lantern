@@ -1,9 +1,10 @@
 //! End-to-end flight recorder tests: the recorder runs on tokio's paused clock
 //! against a simulated network's timeline and stores judged episodes.
 //!
-//! The store runs on its own thread, so while the recorder waits for it the
-//! paused runtime may jump to the next timer. Time is therefore moved in
-//! small steps ([`STEP`]), which bounds each such jump.
+//! The store runs on its own thread, but `Db` waits for it through
+//! `spawn_blocking`, so the paused clock does not advance while the store
+//! works. Time is moved in small steps ([`STEP`]) so each `sleep` in the
+//! tests stops at a fine grain of scenario time.
 
 use std::collections::HashSet;
 use std::net::Ipv4Addr;
@@ -61,6 +62,25 @@ struct Net {
     traces: AtomicUsize,
     /// While false the laptop has no network: no interface, nothing answers.
     connected: AtomicBool,
+    /// As on Windows: a ping that overlaps an ARP request fails.
+    arp_breaks_pings: AtomicBool,
+    arps_started: AtomicUsize,
+    arps_in_flight: AtomicUsize,
+    /// Pings that overlapped an ARP request.
+    overlaps: AtomicUsize,
+    /// Hops that answer only every n-th ping (a carrier capping pings).
+    throttled: Mutex<std::collections::HashMap<Ipv4Addr, (usize, usize)>>,
+    /// Pings sent per address while recording.
+    pings: Mutex<std::collections::HashMap<Ipv4Addr, usize>>,
+    /// While true pings to 1.1.1.1 and 8.8.8.8 get no reply; TCP still works.
+    drop_internet_pings: AtomicBool,
+    /// Internet pings dropped by `drop_internet_pings`.
+    pings_dropped: AtomicUsize,
+    /// Addresses that answer neither ping nor TCP (a target blocked or
+    /// misrouted on this line).
+    dead: Mutex<HashSet<Ipv4Addr>>,
+    /// TCP probes sent per address while recording.
+    tcps: Mutex<std::collections::HashMap<Ipv4Addr, usize>>,
 }
 
 impl Net {
@@ -76,6 +96,16 @@ impl Net {
             connected: AtomicBool::new(true),
             traces: AtomicUsize::new(0),
             iface_error: AtomicBool::new(false),
+            arp_breaks_pings: AtomicBool::new(false),
+            arps_started: AtomicUsize::new(0),
+            arps_in_flight: AtomicUsize::new(0),
+            overlaps: AtomicUsize::new(0),
+            throttled: Mutex::new(std::collections::HashMap::new()),
+            pings: Mutex::new(std::collections::HashMap::new()),
+            drop_internet_pings: AtomicBool::new(false),
+            pings_dropped: AtomicUsize::new(0),
+            dead: Mutex::new(HashSet::new()),
+            tcps: Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -119,11 +149,42 @@ impl Platform for Net {
         if self.hang_ping.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }
-        if self.is_silent(ip) {
+        if self.recording.load(Ordering::SeqCst) {
+            *self.pings.lock().unwrap().entry(ip).or_default() += 1;
+        }
+        let throttled = self
+            .throttled
+            .lock()
+            .unwrap()
+            .get_mut(&ip)
+            .map(|(every, n)| {
+                *n += 1;
+                (*n - 1) % *every != 0
+            });
+        let dropped = self.drop_internet_pings.load(Ordering::SeqCst)
+            && (ip == self::ip("1.1.1.1") || ip == self::ip("8.8.8.8"));
+        if dropped {
+            self.pings_dropped.fetch_add(1, Ordering::SeqCst);
+        }
+        let dead = self.dead.lock().unwrap().contains(&ip);
+        if throttled == Some(true) || dropped || dead {
             tokio::time::sleep(t).await;
             return Ok(None);
         }
-        self.sim.ping(ip, t).await
+        let arps_before = self.arps_started.load(Ordering::SeqCst);
+        let arp_busy = self.arps_in_flight.load(Ordering::SeqCst) > 0;
+        let reply = if self.is_silent(ip) {
+            tokio::time::sleep(t).await;
+            Ok(None)
+        } else {
+            self.sim.ping(ip, t).await
+        };
+        let overlapped = arp_busy || self.arps_started.load(Ordering::SeqCst) != arps_before;
+        if overlapped && self.arp_breaks_pings.load(Ordering::SeqCst) {
+            self.overlaps.fetch_add(1, Ordering::SeqCst);
+            return Ok(None);
+        }
+        reply
     }
     async fn ping_ttl(
         &self,
@@ -149,6 +210,12 @@ impl Platform for Net {
         if self.is_silent(ip) {
             return Ok(None);
         }
+        if self.arp_breaks_pings.load(Ordering::SeqCst) {
+            self.arps_started.fetch_add(1, Ordering::SeqCst);
+            self.arps_in_flight.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            self.arps_in_flight.fetch_sub(1, Ordering::SeqCst);
+        }
         self.sim.arp_resolve(ip, t).await
     }
     async fn arp_table(&self) -> Result<Vec<ArpEntry>, PlatformError> {
@@ -162,6 +229,13 @@ impl Platform for Net {
     ) -> Result<TcpProbe, PlatformError> {
         self.note(ip);
         self.check()?;
+        if self.recording.load(Ordering::SeqCst) {
+            *self.tcps.lock().unwrap().entry(ip).or_default() += 1;
+        }
+        if self.dead.lock().unwrap().contains(&ip) {
+            tokio::time::sleep(t).await;
+            return Ok(TcpProbe::Filtered);
+        }
         self.sim.tcp_probe(ip, port, t).await
     }
     async fn wifi_current(&self) -> Result<Option<WifiConnection>, PlatformError> {
@@ -588,6 +662,33 @@ async fn sleep_mid_episode_cuts_it_and_marks_it_not_sure() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_sleep_that_starts_during_a_tick_still_cuts_the_episode() {
+    // The lab's sleep-mid-episode run (phase 494 ms): the PC went to sleep
+    // 6 ms into a tick, while that tick's probes were still out, so the tick
+    // ended after the wake.
+    let r = rig("recorder-sleep").await;
+    r.start();
+    // The router is down from 30 s; find the tick grid while it is.
+    r.run_until(40).await;
+    let last = r.rel(r.recorder.recent().last().expect("a second").at);
+    // 300 ms into the next tick the silent router's probe is still waiting.
+    r.run_until_ms((last + 1_300) as u64).await;
+    r.clock.jump(600_000);
+    r.run_until(120).await;
+
+    let mut all = r.episodes().await;
+    all.sort_by_key(|e| e.started_at);
+    let e = all.first().expect("the episode cut by the sleep");
+    assert_eq!(e.verdict.culprit, Culprit::NotSure, "{e:#?}");
+    assert!(e.verdict.missing.contains(&Missing::Asleep));
+    assert!(
+        e.ended_at - e.started_at < 60_000,
+        "no outage spans the sleep"
+    );
+    r.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn switching_networks_restarts_without_a_false_outage() {
     let mut r = rig("home").await;
     r.start();
@@ -633,6 +734,193 @@ async fn a_router_that_ignores_ping_is_not_an_outage() {
     assert!(recent
         .iter()
         .all(|s| matches!(s.router, Probe::Answered { .. })));
+    r.stop().await;
+}
+
+/// On Windows an ARP request makes the pings sent alongside it fail, which
+/// once read as a short ISP outage at every start.
+#[tokio::test(start_paused = true)]
+async fn the_router_arp_never_overlaps_a_ping_at_start() {
+    let mut r = rig_json(&isp_down(&[])).await;
+    r.net.arp_breaks_pings.store(true, Ordering::SeqCst);
+    r.start();
+    r.run_until(30).await;
+    assert_eq!(r.net.overlaps.load(Ordering::SeqCst), 0);
+    assert!(r.episodes().await.is_empty());
+    assert_eq!(started_events(&r.drain()), 0);
+    r.stop().await;
+}
+
+/// A router that never answers ping is checked by ARP every second, still
+/// without breaking that second's other pings.
+#[tokio::test(start_paused = true)]
+async fn a_router_that_ignores_ping_is_checked_by_arp_without_breaking_pings() {
+    let mut r = rig("router-silent").await;
+    r.net.arp_breaks_pings.store(true, Ordering::SeqCst);
+    r.start();
+    r.run_until(140).await;
+    assert!(r.net.arps_started.load(Ordering::SeqCst) > 100);
+    assert_eq!(r.net.overlaps.load(Ordering::SeqCst), 0);
+    assert!(r.episodes().await.is_empty());
+    assert_eq!(started_events(&r.drain()), 0);
+    let recent = r.recorder.recent();
+    assert!(recent.len() > 100);
+    assert!(recent
+        .iter()
+        .all(|s| matches!(s.router, Probe::Answered { .. })));
+    r.stop().await;
+}
+
+/// A mobile carrier's network: a private carrier hop, then the ISP hop.
+fn carrier() -> String {
+    let mut v: serde_json::Value =
+        serde_json::from_str(&scenario_json("recorder-cgnat-isp-down")).unwrap();
+    v["timeline"] = serde_json::json!([]);
+    v["route"] = serde_json::json!([
+        {"ip": "192.168.193.209", "ping_ms": 30},
+        {"ip": "100.64.12.1", "ping_ms": 35},
+        {"ip": "203.0.113.9", "ping_ms": 40}
+    ]);
+    v["internet"].as_array_mut().unwrap().push(
+        serde_json::json!({"ip": "192.168.193.209", "ping_ms": 30, "ttl": 254, "open_ports": []}),
+    );
+    v.to_string()
+}
+
+/// A carrier that caps pings: its hops answer the odd ping (so the trace
+/// keeps them) but only one in five of the recorder's. On a working line they
+/// are dropped from the route and no longer pinged.
+#[tokio::test(start_paused = true)]
+async fn hops_that_mostly_ignore_ping_on_a_working_line_are_dropped() {
+    let mut r = rig_json(&carrier()).await;
+    for hop in ["192.168.193.209", "100.64.12.1"] {
+        r.net.throttled.lock().unwrap().insert(ip(hop), (5, 0));
+    }
+    r.start();
+    r.run_until(25).await;
+    let path = r.recorder.status().path.expect("traced");
+    assert_eq!(path.upstream, vec![ip("192.168.193.209")]);
+    assert_eq!(path.isp, Some(ip("100.64.12.1")));
+
+    r.run_until(150).await;
+    let path = r.recorder.status().path.expect("traced");
+    assert!(path.upstream.is_empty(), "{path:?}");
+    assert_eq!(path.isp, None);
+    let pinged = |r: &Rig| {
+        let p = r.net.pings.lock().unwrap();
+        (
+            p.get(&ip("192.168.193.209")).copied(),
+            p.get(&ip("100.64.12.1")).copied(),
+        )
+    };
+    let before = pinged(&r);
+    r.run_until(250).await;
+    assert_eq!(pinged(&r), before, "dropped hops are still pinged");
+    assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
+    assert_eq!(started_events(&r.drain()), 0);
+    r.stop().await;
+}
+
+/// Internet pings lost for two seconds in a row while TCP still connects
+/// (pings capped or dropped on the way) are no outage.
+#[tokio::test(start_paused = true)]
+async fn lost_internet_pings_while_tcp_works_are_no_outage() {
+    let mut r = rig("home").await;
+    r.start();
+    for at in [40, 70, 100] {
+        r.run_until(at).await;
+        r.net.drop_internet_pings.store(true, Ordering::SeqCst);
+        r.run_until(at + 2).await;
+        r.net.drop_internet_pings.store(false, Ordering::SeqCst);
+    }
+    r.run_until(160).await;
+    assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
+    assert_eq!(started_events(&r.drain()), 0);
+    r.stop().await;
+}
+
+/// One of the two internet targets is unreachable on this line (no ping, no
+/// TCP) while the other works: the internet is fine, so no episode. The dead
+/// target is soon checked only now and then.
+#[tokio::test(start_paused = true)]
+async fn a_dead_internet_target_while_the_other_answers_is_no_episode() {
+    let mut r = rig("home").await;
+    r.net.dead.lock().unwrap().insert(ip("1.1.1.1"));
+    r.start();
+    r.run_until(60).await;
+    let early = r
+        .net
+        .pings
+        .lock()
+        .unwrap()
+        .get(&ip("1.1.1.1"))
+        .copied()
+        .unwrap_or(0);
+    r.run_until(600).await;
+    assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
+    assert_eq!(started_events(&r.drain()), 0);
+    let dead = r
+        .net
+        .pings
+        .lock()
+        .unwrap()
+        .get(&ip("1.1.1.1"))
+        .copied()
+        .unwrap_or(0);
+    let live = r
+        .net
+        .pings
+        .lock()
+        .unwrap()
+        .get(&ip("8.8.8.8"))
+        .copied()
+        .unwrap_or(0);
+    assert!(
+        dead - early <= 10,
+        "1.1.1.1 pinged {} times after the first minute",
+        dead - early
+    );
+    assert!(live >= 500, "8.8.8.8 pinged only {live} times");
+    r.stop().await;
+}
+
+/// Both targets going dead is still an internet outage, found as fast as
+/// before, though one of them was set aside first.
+#[tokio::test(start_paused = true)]
+async fn both_internet_targets_dead_is_still_an_outage() {
+    let r = rig("home").await;
+    r.net.dead.lock().unwrap().insert(ip("1.1.1.1"));
+    r.start();
+    r.run_until(100).await;
+    r.net.dead.lock().unwrap().insert(ip("8.8.8.8"));
+    r.run_until(130).await;
+    r.net.dead.lock().unwrap().clear();
+    r.run_until(200).await;
+    let eps = r.episodes().await;
+    assert_eq!(eps.len(), 1, "{eps:#?}");
+    assert_eq!(eps[0].kind, EpisodeKind::Outage);
+    let start = r.rel(eps[0].started_at);
+    assert!((100_000..=103_000).contains(&start), "started at {start}");
+    r.stop().await;
+}
+
+/// Single internet pings lost now and then (two within ten seconds) while TCP
+/// connects are no episode: public hosts drop the odd ping.
+#[tokio::test(start_paused = true)]
+async fn scattered_lost_internet_pings_while_tcp_works_are_no_episode() {
+    let mut r = rig("home").await;
+    r.start();
+    for at in [40, 44, 47, 52, 55, 60, 63, 68, 71, 76] {
+        r.run_until(at).await;
+        r.net.drop_internet_pings.store(true, Ordering::SeqCst);
+        r.run_until_ms(at * 1000 + 1000).await;
+        r.net.drop_internet_pings.store(false, Ordering::SeqCst);
+    }
+    r.run_until(120).await;
+    let dropped = r.net.pings_dropped.load(Ordering::SeqCst);
+    assert!(dropped >= 8, "only {dropped} pings were dropped");
+    assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
+    assert_eq!(started_events(&r.drain()), 0);
     r.stop().await;
 }
 
@@ -1075,11 +1363,11 @@ async fn one_slow_dns_answer_is_no_episode_and_is_checked_again_at_once() {
     assert!(r.episodes().await.is_empty(), "{:#?}", r.episodes().await);
     assert_eq!(started_events(&r.drain()), 0);
     // The first lookup from 30 s missed; the next follows on the next tick,
-    // then the normal 10 s cadence resumes.
+    // then the normal 2 s cadence resumes.
     let gaps = dns_gaps(&r, 30);
     assert!(gaps.len() >= 4, "{gaps:?}");
-    assert!(gaps[0] <= 2, "{gaps:?}");
-    assert!(gaps[1..].iter().all(|g| *g >= 9), "{gaps:?}");
+    assert_eq!(gaps[0], 1, "{gaps:?}");
+    assert!(gaps[1..].iter().all(|g| *g == 2), "{gaps:?}");
     r.stop().await;
 }
 
@@ -1092,7 +1380,7 @@ async fn two_missed_dns_lookups_in_a_row_are_a_dns_episode() {
     r.run_until(45).await;
     // While it fails, DNS is checked every tick.
     assert!(
-        dns_gaps(&r, 36).iter().all(|g| *g <= 2),
+        dns_gaps(&r, 36).iter().all(|g| *g == 1),
         "{:?}",
         dns_gaps(&r, 36)
     );
@@ -1102,11 +1390,11 @@ async fn two_missed_dns_lookups_in_a_row_are_a_dns_episode() {
     assert_eq!(e.kind, EpisodeKind::Outage);
     assert_eq!(e.verdict.culprit, Culprit::Dns);
     let (start, end) = (r.rel(e.started_at), r.rel(e.ended_at));
-    assert!((30_000..=42_000).contains(&start), "started at {start}");
+    assert!((30_000..=33_000).contains(&start), "started at {start}");
     assert!((45_000..=48_000).contains(&end), "ended at {end}");
     // Back to the normal cadence once it answers.
     let gaps = dns_gaps(&r, 60);
-    assert!(!gaps.is_empty() && gaps.iter().all(|g| *g >= 9), "{gaps:?}");
+    assert!(!gaps.is_empty() && gaps.iter().all(|g| *g == 2), "{gaps:?}");
     r.stop().await;
 }
 

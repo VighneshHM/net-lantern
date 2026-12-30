@@ -29,6 +29,7 @@ fn second(at: i64) -> Second {
         upstream: Vec::new(),
         isp: Probe::NotProbed,
         internet: Probe::NoAnswer,
+        internet_tcp: false,
         dns: Probe::NotProbed,
         portal: None,
     }
@@ -120,6 +121,45 @@ async fn episodes_default_to_the_last_24_hours() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body.as_array().unwrap().len(), 1, "{body}");
     assert_eq!(body[0]["layer"], "router");
+}
+
+#[tokio::test]
+async fn coverage_returns_merged_spans() {
+    let s = Server::start("home").await;
+    let (_, cookie) = s.login().await;
+    let router = |bucket_start| Aggregate {
+        network_id: None,
+        layer: Layer::Router,
+        bucket_start,
+        min_ms: Some(1.0),
+        avg_ms: Some(2.0),
+        max_ms: Some(3.0),
+        sent: 10,
+        lost: 0,
+    };
+    s.state
+        .store
+        .insert_aggregates(&[router(0), router(10_000), router(50_000)])
+        .await
+        .unwrap();
+    let (status, body) = get(&s, &cookie, "/api/recorder/coverage?from=0&to=100000").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        serde_json::json!([
+            { "start": 0, "end": 20_000 },
+            { "start": 50_000, "end": 60_000 }
+        ])
+    );
+}
+
+#[tokio::test]
+async fn coverage_rejects_from_after_to() {
+    let s = Server::start("home").await;
+    let (_, cookie) = s.login().await;
+    let (status, body) = get(&s, &cookie, "/api/recorder/coverage?from=2000&to=1000").await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["code"], "bad_request");
 }
 
 #[tokio::test]

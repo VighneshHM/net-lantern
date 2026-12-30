@@ -44,13 +44,14 @@ use netlantern_platform::{Interface, InterfaceKind, LinkEvent, NetIo, Platform, 
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
-use tokio::time::MissedTickBehavior;
+use tokio::time::{Instant, MissedTickBehavior};
 
 use super::assess::assess;
 use super::config::{ms, RecorderConfig, RecorderRetention};
 use super::model::{Episode, Layer, LayerState, LinkKind, LinkSnapshot, Probe, Second};
-use super::path::{needs_retrace, trace, RoutePath};
+use super::path::{needs_retrace, trace, HopEcho, RoutePath};
 use super::probe;
+use super::targets::Targets;
 use super::tracker::{EpisodeTracker, TrackerOutput};
 use super::verdict::{judge, EpisodeInput};
 use crate::diagnose::DiagnoseConfig;
@@ -193,11 +194,14 @@ struct LoopState {
     tracker: EpisodeTracker,
     gateway_answered_ping: bool,
     router_missed: bool,
-    internet_turn: usize,
+    /// Which internet target to check, and which are set aside.
+    targets: Targets,
     /// Per internet target: its last ping went unanswered, so try TCP
     /// alongside its next one.
     internet_missed: Vec<bool>,
     internet_failed: bool,
+    /// Until then a TCP check joins every internet ping (after a miss).
+    tcp_until: Option<i64>,
     dns_next: bool,
     last_dns: Option<i64>,
     last_wifi: Option<i64>,
@@ -209,6 +213,8 @@ struct LoopState {
     /// The trace in progress started while the internet layer was failing.
     trace_while_failing: bool,
     isp_silent_since: Option<i64>,
+    /// How the route's hops answer while the internet works.
+    hop_echo: HopEcho,
     portal_due: bool,
     /// The portal was checked in the episode now open.
     portal_checked: bool,
@@ -228,9 +234,10 @@ impl LoopState {
             tracker: EpisodeTracker::new(cfg),
             gateway_answered_ping: false,
             router_missed: false,
-            internet_turn: 0,
+            targets: Targets::new(cfg.internet_targets.len()),
             internet_missed: vec![false; cfg.internet_targets.len()],
             internet_failed: false,
+            tcp_until: None,
             dns_next: false,
             last_dns: None,
             last_wifi: None,
@@ -241,6 +248,7 @@ impl LoopState {
             tracing: None,
             trace_while_failing: false,
             isp_silent_since: None,
+            hop_echo: HopEcho::default(),
             portal_due: false,
             portal_checked: false,
             bucket_start: None,
@@ -384,6 +392,7 @@ impl Inner {
                 _ = stopped.changed() => break,
                 _ = interval.tick() => {}
             }
+            let began = self.clock.now_ms();
             let outcome = {
                 let tick = AssertUnwindSafe(self.tick(&mut st)).catch_unwind();
                 tokio::pin!(tick);
@@ -406,8 +415,20 @@ impl Inner {
                 Some(Ok(())) => {}
             }
             // The sleep check measures from here, so a slow tick never looks
-            // like a sleep.
-            st.last_tick_end = Some(self.clock.now_ms());
+            // like a sleep. A tick's probes are cut off at the probe timeout,
+            // so a tick that took longer than a sleep gap most likely slept
+            // part-way through (its probes were out when the PC went to
+            // sleep): then it measures from the tick's start, so the next
+            // tick still sees the gap. The tick also awaits the store
+            // (handle, aggregate, prune), which has no such cut-off, so a
+            // store stall past the sleep gap is read as a sleep too: the safe
+            // direction, as the episode is then cut as "not sure".
+            let ended = self.clock.now_ms();
+            st.last_tick_end = Some(if ended.saturating_sub(began) > ms(self.cfg.sleep_gap) {
+                began
+            } else {
+                ended
+            });
         }
         self.discard_open(&st);
         st.stop_trace();
@@ -437,7 +458,9 @@ impl Inner {
         st.gateway_answered_ping = false;
         st.router_missed = false;
         st.internet_missed.iter_mut().for_each(|m| *m = false);
+        st.targets.reset();
         st.internet_failed = false;
+        st.tcp_until = None;
         st.dns_next = false;
         st.last_dns = None;
         st.last_wifi = None;
@@ -446,6 +469,7 @@ impl Inner {
         st.bssid = None;
         st.path = None;
         st.isp_silent_since = None;
+        st.hop_echo = HopEcho::default();
         st.portal_due = false;
         st.portal_checked = false;
         st.bucket_start = None;
@@ -527,6 +551,7 @@ impl Inner {
                     }
                 }
             }
+            let path = st.hop_echo.filter(path, now);
             lock(&self.status).path = Some(path.clone());
             st.path = Some(path);
         }
@@ -539,6 +564,35 @@ impl Inner {
         };
         if retrace {
             self.start_trace(st, now);
+        }
+    }
+
+    /// Records how the route's hops answered in a second the internet
+    /// answered, and drops from the route those that mostly do not.
+    fn note_hop_echo(&self, st: &mut LoopState, upstream: &[Probe], isp: Probe, now: i64) {
+        let Some(path) = &st.path else {
+            return;
+        };
+        let mut dropped = false;
+        let hops = path
+            .upstream
+            .iter()
+            .zip(upstream)
+            .map(|(hop, probe)| (*hop, *probe))
+            .chain(path.isp.map(|hop| (hop, isp)));
+        for (hop, probe) in hops {
+            if probe != Probe::NotProbed {
+                let answered = matches!(probe, Probe::Answered { .. });
+                if st.hop_echo.note(hop, answered, now) {
+                    tracing::info!(%hop, "a hop on the route mostly ignores pings; it is no longer pinged");
+                    dropped = true;
+                }
+            }
+        }
+        if dropped {
+            let path = st.hop_echo.filter(path.clone(), now);
+            lock(&self.status).path = Some(path.clone());
+            st.path = Some(path);
         }
     }
 
@@ -575,6 +629,7 @@ impl Inner {
 
     async fn tick(&self, st: &mut LoopState) {
         let now = self.clock.now_ms();
+        let began = Instant::now();
 
         // 1. A wall-clock gap (sleep): cut any open episode there.
         if st
@@ -623,33 +678,33 @@ impl Inner {
         }
         self.poll_trace(st, now);
 
-        // 4. Probes, and the interface read, all at once: a tick never takes
-        // longer than one probe timeout.
+        // 4. Probes, and the interface read, all at once: they take at most
+        // one probe timeout. The router's ARP fallback runs after them, in
+        // what is left of the second.
         let cfg = &self.cfg;
         let wifi_due = kind == LinkKind::Wifi
             && (due(st.last_wifi, now, cfg.rssi_every)
                 || events.iter().any(is_wifi_event)
                 || st.wake_until.is_some());
         let dns_due = st.dns_next || due(st.last_dns, now, cfg.dns_every);
-        let turn = (!cfg.internet_targets.is_empty())
-            .then(|| st.internet_turn % cfg.internet_targets.len());
-        st.internet_turn = st.internet_turn.wrapping_add(1);
+        let turn = st.targets.pick(now);
         let portal_due = std::mem::take(&mut st.portal_due);
         let (upstream_ips, isp_ip): (&[Ipv4Addr], Option<Ipv4Addr>) = match &st.path {
             Some(p) => (&p.upstream, p.isp),
             None => (&[], None),
         };
+        // A TCP check joins the internet ping when this target's last ping
+        // went unanswered (it may block ping), and for the loss window after
+        // any internet ping miss: pings can be lost on the way while the
+        // internet works, so a miss counts (towards an outage or towards
+        // loss) only when TCP failed with it.
+        let with_tcp = turn.is_some_and(|i| {
+            st.internet_missed.get(i).copied().unwrap_or(false)
+                || st.internet_failed
+                || st.tcp_until.is_some_and(|until| now < until)
+        });
         let (platform, netio, faults) = (&*self.platform, &*self.netio, &self.faults);
-        let (
-            read,
-            (router, router_pinged),
-            upstream,
-            isp,
-            (internet, internet_pinged),
-            dns,
-            wifi,
-            portal,
-        ) = tokio::join!(
+        let (read, router, upstream, isp, (internet, internet_pinged), dns, wifi, portal) = tokio::join!(
             async {
                 if read_due {
                     self.read_interface().await
@@ -657,7 +712,7 @@ impl Inner {
                     Read::Skipped
                 }
             },
-            probe::router(platform, faults, gateway, !st.gateway_answered_ping, cfg),
+            probe::ping(platform, faults, gateway, cfg),
             join_all(
                 upstream_ips
                     .iter()
@@ -672,8 +727,7 @@ impl Inner {
             async {
                 match turn {
                     Some(i) => {
-                        let missed = st.internet_missed.get(i).copied().unwrap_or(false);
-                        probe::internet(platform, faults, cfg.internet_targets[i], missed, cfg)
+                        probe::internet(platform, faults, cfg.internet_targets[i], with_tcp, cfg)
                             .await
                     }
                     None => (Probe::NotProbed, false),
@@ -701,6 +755,16 @@ impl Inner {
                 }
             },
         );
+
+        // The router's ARP fallback, never alongside the pings: on Windows an
+        // ARP request makes the pings sent with it fail.
+        let router_pinged = matches!(router, Probe::Answered { .. });
+        let router = if router_pinged || st.gateway_answered_ping {
+            router
+        } else {
+            let left = cfg.tick.saturating_sub(began.elapsed());
+            probe::router_arp(platform, faults, gateway, left.min(cfg.probe_timeout)).await
+        };
 
         // 5. What the interface read says (see the module docs).
         let read_ok = matches!(read, Read::Iface(_));
@@ -784,7 +848,18 @@ impl Inner {
         if let Some(missed) = turn.and_then(|i| st.internet_missed.get_mut(i)) {
             *missed = !internet_pinged;
         }
+        if turn.is_some() && !internet_pinged {
+            st.tcp_until = Some(now.saturating_add(ms(cfg.loss_window)));
+        }
         let internet_answered = matches!(internet, Probe::Answered { .. });
+        if let Some(i) = turn {
+            // A target that fails while another answers is set aside (see
+            // `targets.rs`): blocked or misrouted on this line alone.
+            if st.targets.note(i, internet_answered, now) == Some(3) {
+                let target = cfg.internet_targets[i];
+                tracing::info!(%target, "an internet target fails while another answers; it is checked less often");
+            }
+        }
         if internet_answered && st.internet_failed {
             // Check DNS right after the internet comes back.
             st.dns_next = true;
@@ -795,6 +870,9 @@ impl Inner {
                 st.isp_silent_since.get_or_insert(now);
             }
             _ => st.isp_silent_since = None,
+        }
+        if internet_answered {
+            self.note_hop_echo(st, &upstream, isp, now);
         }
         let link = match kind {
             LinkKind::Wifi => LinkSnapshot {
@@ -818,6 +896,7 @@ impl Inner {
             upstream,
             isp,
             internet,
+            internet_tcp: with_tcp,
             dns,
             portal,
         };
@@ -874,6 +953,7 @@ impl Inner {
                     st.portal_checked = false;
                     let input = EpisodeInput {
                         seconds: &seconds,
+                        started_at,
                         cut_by_gap,
                         isp_hop_known: seconds.iter().any(|s| s.isp != Probe::NotProbed),
                         still_down,

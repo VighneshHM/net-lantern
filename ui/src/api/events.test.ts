@@ -271,6 +271,36 @@ describe("useLiveEvents", () => {
     expect(useLive.getState().diagnosis).toBeNull();
   });
 
+  it("recorder episode_started invalidates the recorder status", () => {
+    const { invalidate, ws } = setup();
+    ws.receive(ev("hello", 1));
+    invalidate.mockClear();
+    ws.receive(ev("recorder.episode_started", 2, { at: 1 }));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["recorder", "status"] });
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["recorder"] });
+  });
+
+  it("recorder episode_ended invalidates every recorder query", () => {
+    const { invalidate, ws } = setup();
+    ws.receive(ev("hello", 1));
+    invalidate.mockClear();
+    ws.receive(ev("recorder.episode_ended", 2, { episode: {} }));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["recorder"] });
+    invalidate.mockClear();
+    ws.receive(ev("recorder.episode_discarded", 3, { started_at: 1 }));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["recorder"] });
+  });
+
+  it("data.reset invalidates recorder queries", () => {
+    const { client, ws } = setup();
+    client.setQueryData(["recorder", "episodes", { from: 0, to: 1 }], []);
+    ws.receive(ev("hello", 1));
+    ws.receive(ev("data.reset", 2));
+    expect(
+      client.getQueryState(["recorder", "episodes", { from: 0, to: 1 }])?.isInvalidated,
+    ).toBe(true);
+  });
+
   it("refreshes_the_update_query_on_update_changed", () => {
     const { invalidate, ws } = setup();
     ws.receive(ev("hello", 1));

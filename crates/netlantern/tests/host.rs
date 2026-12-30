@@ -445,3 +445,24 @@ async fn the_running_recorder_keeps_data_as_long_as_an_extension_asks() {
     );
     Serving::new(host).shut_down().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bare_demo_starts_with_a_recorded_day() {
+    let host = start_running(demo_options(&unique_pipe("recorded-day"))).await;
+    let url = host.login_url();
+    let serving = Serving::new(host);
+    let client = browser();
+    assert_eq!(sign_in(&client, &serving, &url).await, 204);
+
+    let episodes: Value = client
+        .get(serving.url("/api/recorder/episodes"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let count = episodes.as_array().unwrap().len();
+    assert!(count >= 9, "only {count} episodes: {episodes}");
+    serving.shut_down().await;
+}

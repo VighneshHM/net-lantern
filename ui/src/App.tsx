@@ -3,11 +3,13 @@ import { BrowserRouter, Route, Routes } from "react-router";
 import { extensionPages } from "@netlantern/extensions";
 import { useLiveEvents } from "./api/events";
 import { ensureSession } from "./api/session";
+import { EpisodeDetails } from "./components/EpisodeDetails";
 import { Shell } from "./components/Shell";
 import { Alerts } from "./pages/Alerts";
 import { Dashboard } from "./pages/Dashboard";
 import { Diagnose } from "./pages/Diagnose";
 import { Devices } from "./pages/Devices";
+import { Recorder } from "./pages/Recorder";
 import { NeedsLaunch } from "./pages/NeedsLaunch";
 
 const NetworkMap = lazy(() => import("./pages/NetworkMap"));
@@ -19,6 +21,8 @@ export function AppRoutes() {
     <Routes>
       <Route element={<Shell />}>
         <Route index element={<Dashboard />} />
+        <Route path="recorder" element={<Recorder />} />
+        <Route path="recorder/:episodeId" element={<EpisodeDetails />} />
         <Route path="devices" element={<Devices />} />
         <Route
           path="map"

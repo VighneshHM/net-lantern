@@ -1,0 +1,16 @@
+{
+  "name": "isp-hop-no-echo",
+  "description": "The internet stops answering on a line whose ISP hop never answers plain ping.",
+  "base": "silent-isp",
+  "timeline": [
+    {"hop": 0, "from_s": 50, "until_s": 80, "set": {"ping_ms": null}},
+    {"host": "1.1.1.1", "from_s": 50, "until_s": 80, "set": {"present": false}},
+    {"host": "8.8.8.8", "from_s": 50, "until_s": 80, "set": {"present": false}}
+  ],
+  "link_events": [],
+  "sleep": null,
+  "run_s": 130,
+  "expect": [
+    {"at_s": 50, "kind": "outage", "culprit": "internet_beyond", "confidence": "medium"}
+  ]
+}

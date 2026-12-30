@@ -256,6 +256,27 @@ test.describe.serial("demo mode", () => {
       await stranger.close();
     }
   });
+  test("demo: the recorder shows a recorded day", async () => {
+    await page.getByRole("link", { name: "Recorder" }).click();
+    await expect(page.getByText(/Recording since/)).toBeVisible();
+    // The episode list is the table with a "When" column; the totals table is another.
+    const list = page.getByRole("table").filter({
+      has: page.getByRole("columnheader", { name: "When" }),
+    });
+    const rows = list.locator("tbody tr");
+    await expect(rows.nth(8)).toBeVisible();
+    await rows
+      .filter({ has: page.getByRole("cell", { name: "Router", exact: true }) })
+      .first()
+      .getByRole("link")
+      .click();
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Likely cause: Router");
+    const evidence = page
+      .getByRole("heading", { name: "What was seen" })
+      .locator("xpath=following-sibling::ul[1]/li");
+    await expect(evidence.first()).toBeVisible();
+  });
+
   // The demo /api/update scenario: setting is null (the question card is shown on the
   // Dashboard) and the latest release is the CURRENT version, so there is never a banner.
   // The banner is a manual checkpoint step (scenarios/update-available.json). Answering
@@ -272,7 +293,8 @@ test.describe.serial("demo mode", () => {
     // click, not check(): the box follows the server's answer, so it flips a moment later.
     await check.click();
     await expect(check).toBeChecked();
-    await expect(page.getByText("You have version 0.1.0.")).toBeVisible();
+    // Any version: the demo serves the app's own version as the latest (scenarios/home.json).
+    await expect(page.getByText(/^You have version \d+\.\d+\.\d+\.$/)).toBeVisible();
     await expect(page.getByText(/is available/)).toHaveCount(0);
   });
 

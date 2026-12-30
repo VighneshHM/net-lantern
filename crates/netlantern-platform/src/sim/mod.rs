@@ -85,7 +85,7 @@ impl SimNetwork {
         for (n, entry) in scenario.timeline.iter().enumerate() {
             if !entry.has_one_target() {
                 return Err(ScenarioError::Invalid(format!(
-                    "timeline entry {n} must set exactly one of ip, hop, host or wifi"
+                    "timeline entry {n} must set exactly one of ip, hop, host, wifi, interface, dns or portal"
                 )));
             }
             if entry.hop.is_some_and(|h| h >= scenario.route.len()) {
@@ -245,7 +245,20 @@ impl SimNetwork {
 
     /// Every `Platform` call fails when the scenario has no interface.
     fn connected(&self) -> Result<&Interface, PlatformError> {
+        if self.active(|e| e.interface.as_ref()).is_some_and(|i| !i.up) {
+            return Err(PlatformError::NotConnected);
+        }
         self.interface.as_ref().ok_or(PlatformError::NotConnected)
+    }
+
+    /// The value the last timeline entry active now supplies for `pick`.
+    fn active<T>(&self, pick: fn(&TimelineEntry) -> Option<&T>) -> Option<&T> {
+        let t = self.elapsed_s();
+        self.timeline
+            .iter()
+            .filter(|e| e.active_at(t))
+            .filter_map(pick)
+            .next_back()
     }
 
     /// The Wi-Fi block, or the error every Wi-Fi call returns without usable data.
@@ -428,6 +441,9 @@ impl Platform for SimNetwork {
     }
 
     async fn wifi_current(&self) -> Result<Option<WifiConnection>, PlatformError> {
+        if self.active(|e| e.interface.as_ref()).is_some_and(|i| !i.up) {
+            return Ok(None);
+        }
         let iface = self.connected()?;
         if iface.kind != InterfaceKind::Wifi {
             return Ok(None);
@@ -497,7 +513,8 @@ impl NetIo for SimNetwork {
         name: &str,
     ) -> Result<Vec<Ipv4Addr>, PlatformError> {
         self.connected()?;
-        if self.dns_down.contains(&server) || self.gateway_absent() {
+        let silent = self.active(|e| e.dns.as_ref()).is_some_and(|d| !d.answers);
+        if silent || self.dns_down.contains(&server) || self.gateway_absent() {
             tokio::time::sleep(DNS_WAIT).await;
             return Err(PlatformError::Io {
                 message: format!("DNS query to {server} timed out"),
@@ -519,6 +536,14 @@ impl NetIo for SimNetwork {
         if self.gateway_absent() {
             return Err(PlatformError::Io {
                 message: "no route to the internet".into(),
+            });
+        }
+        if let Some(portal) = self.active(|e| e.portal.as_ref()) {
+            return Ok(HttpResponse {
+                status: 302,
+                location: Some(portal.location.clone()),
+                server: None,
+                body_prefix: String::new(),
             });
         }
         let canned = self.http.get(url).ok_or_else(|| PlatformError::Io {
@@ -672,6 +697,14 @@ impl NetIo for SimNetwork {
             });
         }
         // Certificate problems do not matter on the LAN, so `tls_error` is ignored.
+        if let Some(portal) = self.active(|e| e.portal.as_ref()) {
+            return Ok(HttpResponse {
+                status: 302,
+                location: Some(portal.location.clone()),
+                server: None,
+                body_prefix: String::new(),
+            });
+        }
         let canned = self.http.get(url).ok_or_else(|| PlatformError::Io {
             message: "connection refused".into(),
         })?;
@@ -874,11 +907,76 @@ mod tests {
         ));
     }
 
+    /// A wifi scenario with a DNS name, a connectivity URL and the given timeline.
+    fn lab_scenario(timeline: &str) -> SimNetwork {
+        let json = format!(
+            r#"{{
+                "name": "t",
+                "interface": {{"ip": "192.168.1.23", "prefix": 24, "gateway": "192.168.1.1",
+                    "dns": ["192.168.1.1"], "kind": "wifi", "mac": "F4:8E:38:9A:20:7C"}},
+                "devices": [{{"ip": "192.168.1.1", "mac": "AA:BB:CC:00:00:01", "ping_ms": 2}}],
+                "dns": {{"www.microsoft.com": ["13.107.4.52"]}},
+                "http": {{"http://www.msftconnecttest.com/connecttest.txt":
+                    {{"status": 200, "body": "Microsoft Connect Test"}}}},
+                "wifi": {{"current": {{"ssid": "Home", "bssid": "AA:BB:CC:00:00:01",
+                    "rssi_dbm": -55, "channel": 36, "band": "5ghz", "width_mhz": 80,
+                    "phy": "Wi-Fi 6 (802.11ax)", "rx_rate_mbps": 866, "tx_rate_mbps": 866,
+                    "security": "WPA2-Personal"}}}},
+                "timeline": {timeline}
+            }}"#
+        );
+        SimNetwork::from_json(&json).unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_interface_timeline_takes_the_adapter_away() {
+        let net = lab_scenario(r#"[{"interface": {"up": false}, "from_s": 2, "until_s": 4}]"#);
+        tokio::time::sleep(secs(1)).await;
+        assert!(net.active_interface().await.is_ok());
+        tokio::time::sleep(secs(2)).await;
+        assert!(matches!(
+            net.active_interface().await,
+            Err(PlatformError::NotConnected)
+        ));
+        assert!(matches!(
+            net.ping(ip("192.168.1.1"), secs(1)).await,
+            Err(PlatformError::NotConnected)
+        ));
+        assert_eq!(net.wifi_current().await.unwrap(), None);
+        tokio::time::sleep(secs(2)).await;
+        assert!(net.active_interface().await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dns_timeline_stops_every_server_answering() {
+        let net = lab_scenario(r#"[{"dns": {"answers": false}, "from_s": 2}]"#);
+        let server = ip("192.168.1.1");
+        tokio::time::sleep(secs(1)).await;
+        assert!(net.dns_resolve(server, "www.microsoft.com").await.is_ok());
+        tokio::time::sleep(secs(2)).await;
+        assert!(net.dns_resolve(server, "www.microsoft.com").await.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_portal_timeline_redirects_every_request() {
+        let net =
+            lab_scenario(r#"[{"portal": {"location": "http://login.example/"}, "from_s": 2}]"#);
+        let url = "http://www.msftconnecttest.com/connecttest.txt";
+        tokio::time::sleep(secs(1)).await;
+        assert_eq!(net.http_get(url, false).await.unwrap().status, 200);
+        tokio::time::sleep(secs(2)).await;
+        let resp = net.http_get(url, false).await.unwrap();
+        assert_eq!(resp.status, 302);
+        assert_eq!(resp.location.as_deref(), Some("http://login.example/"));
+        assert_eq!(resp.body_prefix, "");
+    }
+
     #[test]
     fn a_timeline_entry_must_name_exactly_one_target() {
         for entry in [
             r#"{"from_s": 0, "set": {}}"#,
             r#"{"ip": "192.168.1.1", "hop": 0, "from_s": 0, "set": {}}"#,
+            r#"{"interface": {"up": false}, "ip": "192.168.1.1", "from_s": 0, "set": {}}"#,
         ] {
             let json = format!(
                 r#"{{"name": "t", "interface": null, "devices": [], "dns": {{}}, "http": {{}},

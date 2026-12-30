@@ -29,6 +29,16 @@ const NAV: { to: string; label: string; icon: ReactNode }[] = [
     ),
   },
   {
+    to: "/recorder",
+    label: "Recorder",
+    icon: (
+      <svg {...iconProps}>
+        <circle cx="12" cy="12" r="9" />
+        <circle cx="12" cy="12" r="3" fill="currentColor" />
+      </svg>
+    ),
+  },
+  {
     to: "/devices",
     label: "Devices",
     icon: (

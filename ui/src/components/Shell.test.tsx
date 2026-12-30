@@ -15,7 +15,11 @@ const ext = vi.hoisted(() => ({
     element: ReactNode;
   }[],
 }));
-vi.mock("@netlantern/extensions", () => ({ extensionPages: ext.pages }));
+vi.mock("@netlantern/extensions", () => ({
+  extensionPages: ext.pages,
+  recorderRanges: [{ id: "24h", label: "Last 24 hours", ms: 86_400_000 }],
+  recorderActions: [],
+}));
 
 function renderAt(path: string) {
   return renderWithProviders(<AppRoutes />, path);
@@ -34,7 +38,7 @@ describe("Shell", () => {
       within(screen.getByRole("navigation", { name: "App" }))
         .getAllByRole("link")
         .map((l) => l.textContent),
-    ).toEqual(["Dashboard", "Devices", "Map", "Diagnose", "Alerts", "Settings"]);
+    ).toEqual(["Dashboard", "Recorder", "Devices", "Map", "Diagnose", "Alerts", "Settings"]);
   });
 
   it("extension_pages_get_a_route_and_a_nav_link", () => {
@@ -53,17 +57,25 @@ describe("Shell", () => {
       within(screen.getByRole("navigation", { name: "App" }))
         .getAllByRole("link")
         .map((l) => l.textContent),
-    ).toEqual(["Dashboard", "Devices", "Map", "Diagnose", "Alerts", "Settings", "Pro", "Office"]);
+    ).toEqual(["Dashboard", "Recorder", "Devices", "Map", "Diagnose", "Alerts", "Settings", "Pro", "Office"]);
     expect(screen.getByRole("heading", { level: 1, name: "Office page" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Office" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Pro" })).not.toHaveAttribute("aria-current");
   });
 
-  it("shows six nav links and marks the active one", () => {
+  it("the nav has a Recorder link after Dashboard", () => {
+    renderAt("/");
+    const links = within(screen.getByRole("navigation", { name: "App" })).getAllByRole("link");
+    const labels = links.map((l) => l.textContent);
+    expect(labels.indexOf("Recorder")).toBe(labels.indexOf("Dashboard") + 1);
+    expect(screen.getByRole("link", { name: "Recorder" })).toHaveAttribute("href", "/recorder");
+  });
+
+  it("shows seven nav links and marks the active one", () => {
     renderAt("/devices");
     expect(
       within(screen.getByRole("navigation", { name: "App" })).getAllByRole("link"),
-    ).toHaveLength(6);
+    ).toHaveLength(7);
     expect(screen.getByRole("link", { name: "Devices" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Dashboard" })).not.toHaveAttribute("aria-current");
   });

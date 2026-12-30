@@ -95,6 +95,70 @@ pub fn needs_retrace(
         || isp_silent_since.is_some_and(|s| now.saturating_sub(s) >= ms(cfg.retrace_after_silent))
 }
 
+/// Seconds of a working line a hop's echo record looks back over.
+const ECHO_WINDOW: usize = 60;
+/// Seconds needed before a hop can be judged.
+const ECHO_MIN: usize = 30;
+/// Separate bursts of answers a capped hop shows in its window: it answers now
+/// and then all along. A hop that went quiet for a stretch is not capped (the
+/// silent-hop rules handle it), however few of its pings it answered.
+const ECHO_MIN_BURSTS: usize = 5;
+/// How long a dropped hop stays out of the route (ms); after that the next
+/// scheduled trace may bring it back, to be judged afresh.
+const DROPPED_FOR_MS: i64 = 60 * 60 * 1000;
+
+/// How the hops beyond the gateway answer plain pings while the internet
+/// works. Some carriers and ISPs cap pings to their own equipment: such a hop
+/// answers the trace's checks but only the odd ping of the recorder's, and
+/// pinging it every second also uses up the allowance the internet pings
+/// need. A hop that, in the last minute of a working line, answered fewer
+/// than half of its pings yet kept answering now and then all along is
+/// dropped from the route (an ISP hop left out makes the verdict "ISP or
+/// beyond", never "ISP").
+#[derive(Debug, Default)]
+pub(crate) struct HopEcho {
+    seen: std::collections::HashMap<Ipv4Addr, std::collections::VecDeque<bool>>,
+    dropped: std::collections::HashMap<Ipv4Addr, i64>,
+}
+
+impl HopEcho {
+    /// One second on a working line: whether `hop` answered its ping.
+    /// Returns true when that drops the hop.
+    pub fn note(&mut self, hop: Ipv4Addr, answered: bool, now: i64) -> bool {
+        let seen = self.seen.entry(hop).or_default();
+        seen.push_back(answered);
+        if seen.len() > ECHO_WINDOW {
+            seen.pop_front();
+        }
+        let answers = seen.iter().filter(|a| **a).count();
+        let bursts = seen
+            .iter()
+            .zip(std::iter::once(&false).chain(seen.iter()))
+            .filter(|(now, before)| **now && !**before)
+            .count();
+        if seen.len() >= ECHO_MIN && answers * 2 < seen.len() && bursts >= ECHO_MIN_BURSTS {
+            self.seen.remove(&hop);
+            self.dropped.insert(hop, now.saturating_add(DROPPED_FOR_MS));
+            return true;
+        }
+        false
+    }
+
+    /// Whether `hop` is out of the route at `now`.
+    pub fn is_dropped(&self, hop: Ipv4Addr, now: i64) -> bool {
+        self.dropped.get(&hop).is_some_and(|until| now < *until)
+    }
+
+    /// `path` without the hops that are out at `now`.
+    pub fn filter(&self, mut path: RoutePath, now: i64) -> RoutePath {
+        path.upstream.retain(|h| !self.is_dropped(*h, now));
+        if path.isp.is_some_and(|h| self.is_dropped(h, now)) {
+            path.isp = None;
+        }
+        path
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,6 +251,57 @@ mod tests {
         let p = run("[]").await;
         assert!(p.upstream.is_empty());
         assert_eq!(p.isp, None);
+    }
+
+    #[test]
+    fn a_hop_answering_under_half_its_pings_is_dropped_for_an_hour() {
+        let hop = ip("100.64.3.1");
+        let mut echo = HopEcho::default();
+        // One answer in five: judged once 30 seconds are in.
+        let mut dropped_at = None;
+        for i in 0..60 {
+            if echo.note(hop, i % 5 == 0, i * 1000) {
+                dropped_at = Some(i);
+                break;
+            }
+        }
+        assert_eq!(dropped_at, Some(29));
+        assert!(echo.is_dropped(hop, 30_000));
+        let path = RoutePath {
+            upstream: vec![ip("192.168.0.1"), hop],
+            isp: Some(hop),
+            traced_at: 0,
+        };
+        let kept = echo.filter(path.clone(), 30_000);
+        assert_eq!(kept.upstream, vec![ip("192.168.0.1")]);
+        assert_eq!(kept.isp, None);
+        // An hour on it may come back.
+        assert!(!echo.is_dropped(hop, 29_000 + 3_600_000));
+        assert_eq!(echo.filter(path.clone(), 29_000 + 3_600_000), path);
+    }
+
+    #[test]
+    fn a_hop_that_goes_quiet_for_a_while_is_kept() {
+        let hop = ip("100.64.3.1");
+        let mut echo = HopEcho::default();
+        // Answers for 30 s, then silent for 60 s, then answers again.
+        for i in 0..120 {
+            assert!(
+                !echo.note(hop, !(30..90).contains(&i), i * 1000),
+                "dropped at {i}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hop_that_answers_most_pings_is_kept() {
+        let hop = ip("100.64.3.1");
+        let mut echo = HopEcho::default();
+        // Quiet for 4 s in every 20 (the rate-limited hop of the lab).
+        for i in 0..600 {
+            assert!(!echo.note(hop, i % 20 >= 4, i * 1000), "dropped at {i}");
+        }
+        assert!(!echo.is_dropped(hop, 600_000));
     }
 
     #[test]

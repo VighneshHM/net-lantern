@@ -1,6 +1,7 @@
 import type { Device } from "../api/queries";
 import type { Alert } from "../api/alerts";
 import type { MonitorStatus, MonitorTick } from "../api/monitor";
+import type { Culprit, Episode, RecorderStatus } from "../api/recorder";
 
 export function device(over: Partial<Device> = {}): Device {
   return {
@@ -71,6 +72,31 @@ export function alert(over: Partial<Alert> = {}): Alert {
     opened_at: 1_000,
     acked_at: null,
     resolved_at: null,
+    ...over,
+  };
+}
+
+/** A stored recorder episode (outage, router, high confidence) unless overridden. */
+export function recEpisode(over: Partial<Episode> & { culprit?: Culprit } = {}): Episode {
+  const { culprit = "router", ...rest } = over;
+  return {
+    id: 1,
+    network_id: 1,
+    started_at: 1_000,
+    ended_at: 2_000,
+    kind: "outage",
+    verdict: { culprit, sub_cause: null, confidence: "high", missing: [], evidence: [] },
+    ...rest,
+  };
+}
+
+export function recStatus(over: Partial<RecorderStatus> = {}): RecorderStatus {
+  return {
+    state: "recording",
+    since: 1_000,
+    open_episode_started_at: null,
+    path: null,
+    last: null,
     ...over,
   };
 }

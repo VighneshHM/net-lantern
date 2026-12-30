@@ -1,0 +1,19 @@
+{
+  "name": "sleep-mid-episode",
+  "description": "The router goes silent and the PC sleeps for ten minutes in the middle of the outage. The router is still silent when it wakes (the script timeline stops while the PC sleeps), so a second episode names it; its at_s is on the recorder clock, which jumped 600 s.",
+  "base": "wifi-cgnat",
+  "timeline": [
+    {"ip": "192.168.1.1", "from_s": 50, "until_s": 64, "set": {"ping_ms": null, "arp": false}},
+    {"hop": 0, "from_s": 50, "until_s": 64, "set": {"ping_ms": null}},
+    {"host": "100.64.12.1", "from_s": 50, "until_s": 64, "set": {"present": false}},
+    {"host": "1.1.1.1", "from_s": 50, "until_s": 64, "set": {"present": false}},
+    {"host": "8.8.8.8", "from_s": 50, "until_s": 64, "set": {"present": false}}
+  ],
+  "link_events": [],
+  "sleep": {"at_ms": 57500, "for_s": 600},
+  "run_s": 680,
+  "expect": [
+    {"at_s": 50, "kind": "outage", "culprit": "not_sure"},
+    {"at_s": 658, "kind": "outage", "culprit": "router"}
+  ]
+}

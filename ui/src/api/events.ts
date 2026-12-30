@@ -222,8 +222,15 @@ export function useLiveEvents(WS: typeof WebSocket = globalThis.WebSocket): void
           if (ev.type === "update.changed") {
             void queryClient.invalidateQueries({ queryKey: ["update"] });
           }
+          if (ev.type === "recorder.episode_started") {
+            void queryClient.invalidateQueries({ queryKey: ["recorder", "status"] });
+          }
+          if (ev.type === "recorder.episode_ended" || ev.type === "recorder.episode_discarded") {
+            void queryClient.invalidateQueries({ queryKey: ["recorder"] });
+          }
           if (ev.type === "data.reset") {
-            // Everything stored is gone: forget what is followed and reload every query.
+            // Everything stored is gone: forget what is followed and reload every query,
+            // the recorder's included.
             useLive.getState().reset();
             void queryClient.invalidateQueries();
           }

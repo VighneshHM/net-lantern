@@ -14,7 +14,11 @@ const ext = vi.hoisted(() => ({
     element: unknown;
   }[],
 }));
-vi.mock("@netlantern/extensions", () => ({ extensionPages: ext.pages }));
+vi.mock("@netlantern/extensions", () => ({
+  extensionPages: ext.pages,
+  recorderRanges: [{ id: "24h", label: "Last 24 hours", ms: 86_400_000 }],
+  recorderActions: [],
+}));
 
 /** When set, `ensureSession` rejects instead of running for real. */
 const session = vi.hoisted(() => ({ fails: false }));
@@ -77,7 +81,7 @@ describe("App", () => {
     await screen.findByRole("link", { name: "Dashboard" });
     expect(
       within(screen.getByRole("navigation", { name: "App" })).getAllByRole("link"),
-    ).toHaveLength(6);
+    ).toHaveLength(7);
   });
 
   it("shows Connecting… and then the shell when the session is valid", async () => {

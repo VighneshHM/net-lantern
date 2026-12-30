@@ -155,7 +155,7 @@ pub(super) struct ScenarioHop {
 
 /// One scheduled change to a device, route hop, internet host or the Wi-Fi
 /// link, active in a (possibly repeating) window. Exactly one of `ip`, `hop`,
-/// `host` and `wifi` is set; a `wifi` entry needs no `set`.
+/// `host`, `wifi`, `interface`, `dns` and `portal` is set; the last four need no `set`.
 #[derive(Debug, Deserialize)]
 pub(super) struct TimelineEntry {
     /// A LAN device.
@@ -166,11 +166,35 @@ pub(super) struct TimelineEntry {
     pub host: Option<Ipv4Addr>,
     /// The Wi-Fi connection's state while the entry is active.
     pub wifi: Option<WifiOverride>,
+    /// The network adapter's state while the entry is active.
+    pub interface: Option<InterfaceOverride>,
+    /// Whether DNS servers answer while the entry is active.
+    pub dns: Option<DnsOverride>,
+    /// A captive portal that redirects every HTTP request.
+    pub portal: Option<PortalOverride>,
     pub from_s: u64,
     pub until_s: Option<u64>,
     pub every_s: Option<u64>,
     #[serde(default)]
     pub set: Override,
+}
+
+/// The adapter going away: `up: false` means nothing is connected.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub(super) struct InterfaceOverride {
+    pub up: bool,
+}
+
+/// `answers: false` makes every DNS server time out.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub(super) struct DnsOverride {
+    pub answers: bool,
+}
+
+/// Every HTTP request is answered with a 302 to `location`.
+#[derive(Clone, Debug, Deserialize)]
+pub(super) struct PortalOverride {
+    pub location: String,
 }
 
 /// What `wifi_current` reports while a `wifi` timeline entry is active.
@@ -183,13 +207,16 @@ pub(super) struct WifiOverride {
 }
 
 impl TimelineEntry {
-    /// Whether exactly one of `ip`, `hop`, `host` and `wifi` is set.
+    /// Whether exactly one of the target fields is set.
     pub fn has_one_target(&self) -> bool {
         let set = [
             self.ip.is_some(),
             self.hop.is_some(),
             self.host.is_some(),
             self.wifi.is_some(),
+            self.interface.is_some(),
+            self.dns.is_some(),
+            self.portal.is_some(),
         ];
         set.into_iter().filter(|s| *s).count() == 1
     }

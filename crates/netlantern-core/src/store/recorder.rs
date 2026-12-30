@@ -188,6 +188,41 @@ impl Store {
             .await
     }
 
+    /// When the recorder was recording, as half-open `[start, end)` Unix-ms
+    /// spans in ascending order, clipped to `[from, to)`. The router layer is
+    /// probed every tick while recording and connected, so its buckets mark
+    /// recorded time; buckets at most 15 s apart join into one span.
+    pub async fn recorded_spans(&self, from: i64, to: i64) -> Result<Vec<(i64, i64)>, StoreError> {
+        const BUCKET_MS: i64 = 10_000;
+        const JOIN_MS: i64 = 15_000;
+        let starts: Vec<i64> = self
+            .db
+            .call_store(move |c| {
+                let mut st = c.prepare(
+                    "SELECT bucket_start FROM recorder_aggregates
+                     WHERE layer = 'router' AND bucket_start >= ?1 - 10000 AND bucket_start < ?2
+                     ORDER BY bucket_start",
+                )?;
+                let rows = st.query_map(params![from, to], |r| r.get::<_, i64>(0))?;
+                Ok(rows.collect::<Result<Vec<_>, _>>()?)
+            })
+            .await?;
+        let mut merged: Vec<(i64, i64)> = Vec::new();
+        let mut prev = i64::MIN;
+        for s in starts {
+            match merged.last_mut() {
+                Some(last) if s.saturating_sub(prev) <= JOIN_MS => last.1 = s + BUCKET_MS,
+                _ => merged.push((s, s + BUCKET_MS)),
+            }
+            prev = s;
+        }
+        Ok(merged
+            .into_iter()
+            .map(|(a, b)| (a.max(from), b.min(to)))
+            .filter(|(a, b)| a < b)
+            .collect())
+    }
+
     /// Delete aggregates older than `r.aggregates` and episodes that ended
     /// before `r.episodes`, in one transaction.
     pub async fn prune_recorder(&self, now: i64, r: &RecorderRetention) -> Result<(), StoreError> {
@@ -402,6 +437,51 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    fn layer_bucket(layer: Layer, bucket_start: i64) -> Aggregate {
+        Aggregate {
+            layer,
+            ..aggregate(None, bucket_start)
+        }
+    }
+
+    #[tokio::test]
+    async fn recorded_spans_merge_buckets_up_to_15_s_apart() {
+        let (_db, store) = store();
+        let rows: Vec<_> = [0, 10_000, 20_000, 50_000]
+            .into_iter()
+            .map(|t| layer_bucket(Layer::Router, t))
+            .collect();
+        store.insert_aggregates(&rows).await.unwrap();
+        assert_eq!(
+            store.recorded_spans(0, 100_000).await.unwrap(),
+            vec![(0, 30_000), (50_000, 60_000)]
+        );
+    }
+
+    #[tokio::test]
+    async fn recorded_spans_ignore_other_layers() {
+        let (_db, store) = store();
+        store
+            .insert_aggregates(&[layer_bucket(Layer::Internet, 0)])
+            .await
+            .unwrap();
+        assert!(store.recorded_spans(0, 100_000).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn recorded_spans_are_clipped_to_the_range() {
+        let (_db, store) = store();
+        let rows = [
+            layer_bucket(Layer::Router, 0),
+            layer_bucket(Layer::Router, 10_000),
+        ];
+        store.insert_aggregates(&rows).await.unwrap();
+        assert_eq!(
+            store.recorded_spans(5_000, 12_000).await.unwrap(),
+            vec![(5_000, 12_000)]
+        );
     }
 
     #[tokio::test]

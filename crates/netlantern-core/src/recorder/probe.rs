@@ -44,40 +44,30 @@ pub(crate) async fn ping(
     }
 }
 
-/// The router: a ping, plus (while the gateway has never answered a ping in
-/// this recording) an ARP resolve run alongside it, which counts as an answer.
-/// Returns the probe and whether the ping itself was answered.
-pub(crate) async fn router(
+/// The router's ARP fallback, for a second whose router ping went
+/// unanswered while the gateway has never answered a ping in this recording.
+/// It runs after that second's pings, never alongside them: on Windows an ARP
+/// request makes the pings sent at the same time fail. `limit` is what is left
+/// of the second, so the tick stays within it.
+pub(crate) async fn router_arp(
     platform: &dyn Platform,
     faults: &Faults,
     gateway: Ipv4Addr,
-    with_arp: bool,
-    cfg: &RecorderConfig,
-) -> (Probe, bool) {
-    let arp = async {
-        if !with_arp {
-            return Probe::NoAnswer;
-        }
-        let start = Instant::now();
-        let mac = within(
-            cfg.probe_timeout,
-            platform.arp_resolve(gateway, cfg.probe_timeout),
-        )
-        .await;
-        match mac
-            .and_then(|r| faults.ok("recorder arp resolve", r))
-            .flatten()
-        {
-            Some(_) => Probe::Answered {
-                rtt_ms: ms_since(start),
-            },
-            None => Probe::NoAnswer,
-        }
-    };
-    let (pinged, arp) = tokio::join!(ping(platform, faults, gateway, cfg), arp);
-    match pinged {
-        Probe::Answered { .. } => (pinged, true),
-        _ => (arp, false),
+    limit: Duration,
+) -> Probe {
+    if limit.is_zero() {
+        return Probe::NoAnswer;
+    }
+    let start = Instant::now();
+    let mac = within(limit, platform.arp_resolve(gateway, limit)).await;
+    match mac
+        .and_then(|r| faults.ok("recorder arp resolve", r))
+        .flatten()
+    {
+        Some(_) => Probe::Answered {
+            rtt_ms: ms_since(start),
+        },
+        None => Probe::NoAnswer,
     }
 }
 

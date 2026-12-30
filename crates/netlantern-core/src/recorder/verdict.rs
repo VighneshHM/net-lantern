@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use netlantern_platform::{DisconnectReason, LinkEvent};
 
-use super::assess::{assess, first_miss_at, Assessment};
+use super::assess::{assess, first_degraded_at, first_miss_at, Assessment};
 use super::config::{ms, RecorderConfig};
 use super::evidence::lines;
 use super::model::{
@@ -19,6 +19,8 @@ use super::model::{
 #[derive(Clone, Copy, Debug)]
 pub struct EpisodeInput<'a> {
     pub seconds: &'a [Second],
+    /// When the episode started; `seconds` also hold the context before it.
+    pub started_at: i64,
     pub cut_by_gap: bool,
     pub isp_hop_known: bool,
     pub still_down: bool,
@@ -117,14 +119,26 @@ pub(crate) fn analyse<'a>(input: &EpisodeInput<'a>, cfg: &RecorderConfig) -> Ana
             let window = &run[..=i];
             let a = assess(window, cfg);
             for (layer, state) in a.faults() {
+                // A weak signal is context from before the start too (it
+                // opens no episode). Any other fault before the start belongs
+                // to the episode before this one, and nothing is backdated
+                // into it.
+                let context = state == LayerState::Degraded && layer == Layer::Link;
+                if !context && a.at < input.started_at {
+                    continue;
+                }
+                let floor = if context { i64::MIN } else { input.started_at };
                 match state {
                     LayerState::Failed => {
                         // Backdated to the first miss of the run that failed it.
                         let t = first_miss_at(window, layer).unwrap_or(a.at);
-                        failed.entry(layer).or_insert(t);
+                        failed.entry(layer).or_insert(t.max(floor));
                     }
                     LayerState::Degraded => {
-                        degraded.entry(layer).or_insert(a.at);
+                        // Backdated to the first slow or missed probe the
+                        // loss window counted.
+                        let t = first_degraded_at(window, layer, cfg).unwrap_or(a.at);
+                        degraded.entry(layer).or_insert(t.max(floor));
                     }
                     _ => {}
                 }
@@ -190,22 +204,34 @@ fn decide(input: &EpisodeInput<'_>, a: &Analysis<'_>) -> Verdict {
     {
         return verdict(Culprit::SignInPage, Confidence::High, vec![]);
     }
-    let Some((&lowest, &t)) = a.times.iter().next() else {
+    // The lowest layer that failed at or before the moment the layers above
+    // it failed, within the tolerance. A lower layer that failed later (the
+    // router going down during an ISP outage, say) is most likely a second
+    // fault, not the cause. The top layer always qualifies.
+    let culprit = a.times.iter().find(|(layer, t)| {
+        let higher = a.times.range(**layer..).skip(1).map(|(_, h)| *h).min();
+        higher.is_none_or(|h| **t <= h + a.tolerance_ms)
+    });
+    let Some((&lowest, &t)) = culprit else {
         // Nothing crossed a threshold: nothing to name.
         return verdict(Culprit::NotSure, Confidence::Medium, vec![]);
     };
-    let higher = a.times.range(lowest..).skip(1).map(|(_, t)| *t).min();
-    if higher.is_some_and(|h| t > h + a.tolerance_ms) {
-        return verdict(
-            Culprit::NotSure,
-            Confidence::Medium,
-            vec![Missing::MixedEvidence],
-        );
-    }
 
     let mut v = verdict(Culprit::NotSure, Confidence::High, vec![]);
+    // But a lower layer failing later could also be the same fault seen late
+    // (a router whose LAN side stops answering after its WAN side died, or a
+    // Wi-Fi disconnect reported after pings stopped): the call is less sure.
+    if a.times.keys().any(|l| *l < lowest) {
+        v.confidence = Confidence::Medium;
+        v.missing.push(Missing::MixedEvidence);
+    }
     match lowest {
         Layer::Link => link_culprit(a, t, &mut v),
+        // A roam that lost traffic is the Wi-Fi connection (spec 5.1), though
+        // the link itself never went down.
+        Layer::Router if a.kind == EpisodeKind::Outage && roamed_near(a, t) => {
+            v.culprit = Culprit::WifiConnection;
+        }
         Layer::Router => v.culprit = Culprit::Router,
         Layer::Upstream => v.culprit = Culprit::ModemOrUpstream,
         Layer::Isp => v.culprit = Culprit::Isp,
@@ -224,6 +250,22 @@ fn decide(input: &EpisodeInput<'_>, a: &Analysis<'_>) -> Verdict {
             }
         }
         Layer::Dns => v.culprit = Culprit::Dns,
+    }
+
+    // A router or hop below the culprit that also missed pings as it failed
+    // (too few in a row to fail it) is no proof that it kept working: a blip
+    // where the router misses too is no clear case against the ISP.
+    // A hop already ignoring pings while traffic passed (discounted) says
+    // nothing either way, and DNS failing while pings pass leaves them out.
+    let discounted = |l: &Layer| a.assessment_at(t).is_some_and(|x| x.discounted.contains(l));
+    if lowest <= Layer::Internet
+        && !v.missing.contains(&Missing::MixedEvidence)
+        && PING_LAYERS
+            .iter()
+            .any(|l| *l < lowest && !discounted(l) && missed_near(a, *l, t))
+    {
+        v.confidence = Confidence::Medium;
+        v.missing.push(Missing::LowerLayerMissed);
     }
 
     // Layers at or below the culprit that went unprobed for more than 20%
@@ -257,6 +299,23 @@ fn decide(input: &EpisodeInput<'_>, a: &Analysis<'_>) -> Verdict {
     v
 }
 
+/// The pinged layers between this PC's link and the internet.
+const PING_LAYERS: [Layer; 3] = [Layer::Router, Layer::Upstream, Layer::Isp];
+
+/// Whether `layer` (a pinged layer) went unanswered within the timing
+/// tolerance of `t`.
+pub(crate) fn missed_near(a: &Analysis<'_>, layer: Layer, t: i64) -> bool {
+    a.seconds
+        .iter()
+        .filter(|s| (s.at - t).abs() <= a.tolerance_ms)
+        .any(|s| match layer {
+            Layer::Router => s.router == Probe::NoAnswer,
+            Layer::Upstream => s.upstream.contains(&Probe::NoAnswer),
+            Layer::Isp => s.isp == Probe::NoAnswer,
+            _ => false,
+        })
+}
+
 fn is_wifi_event(e: &LinkEvent) -> bool {
     matches!(
         e,
@@ -264,6 +323,16 @@ fn is_wifi_event(e: &LinkEvent) -> bool {
             | LinkEvent::WifiConnected { .. }
             | LinkEvent::WifiRoamed { .. }
     )
+}
+
+/// Whether this PC roamed to another access point within the timing
+/// tolerance of `t`.
+pub(crate) fn roamed_near(a: &Analysis<'_>, t: i64) -> bool {
+    a.seconds
+        .iter()
+        .filter(|s| (s.at - t).abs() <= a.tolerance_ms)
+        .flat_map(|s| s.events.iter())
+        .any(|e| matches!(e, LinkEvent::WifiRoamed { .. }))
 }
 
 /// The link failed (or degraded) first, at `t`: this PC's adapter, or the
@@ -342,7 +411,8 @@ mod tests {
                     };
                     let probe = match *tok {
                         "ok" => Probe::Answered { rtt_ms: 10.0 },
-                        "miss" => Probe::NoAnswer,
+                        // "lost": a ping miss with TCP failing too.
+                        "miss" | "lost" => Probe::NoAnswer,
                         "slow" => Probe::Answered { rtt_ms: slow },
                         _ => Probe::NotProbed,
                     };
@@ -355,7 +425,10 @@ mod tests {
                         "router" => s.router = probe,
                         "upstream" => s.upstream = vec![probe],
                         "isp" => s.isp = probe,
-                        "internet" => s.internet = probe,
+                        "internet" => {
+                            s.internet = probe;
+                            s.internet_tcp = *tok == "lost";
+                        }
                         "dns" => s.dns = probe,
                         other => panic!("unknown layer {other}"),
                     }
@@ -368,6 +441,7 @@ mod tests {
     fn run(seconds: &[Second], isp_hop_known: bool) -> (EpisodeKind, Verdict) {
         let input = EpisodeInput {
             seconds,
+            started_at: 0,
             cut_by_gap: false,
             isp_hop_known,
             still_down: false,
@@ -577,6 +651,7 @@ mod tests {
         let s = secs(&[("router", &format!("{} {}", r("ok", 10), r("miss", 5)))]);
         let input = EpisodeInput {
             seconds: &s,
+            started_at: 0,
             cut_by_gap: true,
             isp_hop_known: false,
             still_down: false,
@@ -588,15 +663,135 @@ mod tests {
     }
 
     #[test]
-    fn higher_layer_failing_long_before_a_lower_one_is_not_sure_mixed() {
+    fn a_lower_layer_failing_long_after_a_higher_one_is_not_the_culprit() {
+        // The internet fails at 10 s; the router only at 20 s, while the
+        // internet is still down. The router failed after the layers above
+        // it, so the internet's failure is the one to name, as mixed evidence.
         let s = secs(&[
             ("internet", &format!("{} {} ok", r("ok", 10), r("miss", 15))),
             ("router", &format!("{} {} ok", r("ok", 20), r("miss", 5))),
         ]);
         let (kind, v) = run(&s, false);
         assert_eq!(kind, EpisodeKind::Outage);
-        assert_eq!(v.culprit, Culprit::NotSure);
+        assert_eq!(v.culprit, Culprit::InternetBeyond);
+        assert_eq!(v.confidence, Confidence::Medium);
         assert_eq!(v.missing, vec![Missing::MixedEvidence]);
+    }
+
+    #[test]
+    fn a_roam_that_lost_traffic_is_the_wifi_connection() {
+        // The lab's roam-lost-traffic: this PC roams to another access point
+        // at 50 s and nothing answers for 3 s, while Wi-Fi stays connected.
+        let down = format!("{} {} {}", r("ok", 50), r("miss", 3), r("ok", 5));
+        let mut s = secs(&[("router", &down), ("isp", &down), ("internet", &down)]);
+        s[50].events.push(LinkEvent::WifiRoamed {
+            at: 50_100,
+            from: None,
+            to: None,
+        });
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::WifiConnection);
+        assert_eq!(v.sub_cause, None);
+        assert_eq!(v.evidence[0].at, 50_000);
+        assert_eq!(
+            texts(&v)[0],
+            "The Wi-Fi connection moved to another access point and traffic stopped."
+        );
+        never_your_pc(&v);
+        // The same loss with no roam is the router.
+        let s = secs(&[("router", &down), ("isp", &down), ("internet", &down)]);
+        assert_eq!(run(&s, true).1.culprit, Culprit::Router);
+    }
+
+    #[test]
+    fn the_isp_failing_before_the_router_is_isp() {
+        // The lab's isp-then-router: the ISP hop and the internet stop
+        // answering at 50 s, the router only at 60 s and until 75 s.
+        let isp = format!("{} {} {}", r("ok", 50), r("miss", 40), r("ok", 5));
+        let router = format!("{} {} {}", r("ok", 60), r("miss", 15), r("ok", 20));
+        let s = secs(&[("router", &router), ("isp", &isp), ("internet", &isp)]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::Isp);
+        // The router failing later keeps the ISP the culprit, less surely.
+        assert_eq!(v.confidence, Confidence::Medium);
+        assert_eq!(v.missing, vec![Missing::MixedEvidence]);
+        assert_eq!(v.evidence[0].at, 50_000);
+        never_your_pc(&v);
+    }
+
+    #[test]
+    fn the_router_lan_side_dying_after_its_wan_side_is_isp_with_mixed_evidence() {
+        // The lab's router-wan-then-lan: the router's WAN side dies at 50 s
+        // (the ISP hop and the internet stop answering), and its LAN side
+        // stops answering ping at 53 s, past the tolerance. The ISP is named,
+        // but the router failing too makes it a medium-confidence call.
+        let wan = format!("{} {} {}", r("ok", 50), r("miss", 30), r("ok", 5));
+        let lan = format!("{} {} {}", r("ok", 53), r("miss", 27), r("ok", 5));
+        let s = secs(&[("router", &lan), ("isp", &wan), ("internet", &wan)]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::Isp);
+        assert_eq!(v.confidence, Confidence::Medium);
+        assert_eq!(v.missing, vec![Missing::MixedEvidence]);
+        assert_eq!(v.evidence[0].at, 50_000);
+        let later = v
+            .evidence
+            .iter()
+            .find(|e| e.layer == Some(Layer::Router) && e.at == 53_000)
+            .expect("a line for the router failing later");
+        assert_eq!(
+            later.text,
+            "The router also failed later, so which one failed first is less certain."
+        );
+        never_your_pc(&v);
+    }
+
+    #[test]
+    fn the_router_failing_while_wifi_was_still_up_is_router() {
+        // The lab's router-then-wifi: the router (and everything past it)
+        // stops answering at 50 s; at 58 s the access point drops this PC
+        // until 70 s.
+        let down = format!("{} {} {}", r("ok", 50), r("miss", 20), r("ok", 5));
+        let link = format!("{} {} {}", r("up", 58), r("down", 12), r("up", 5));
+        let mut s = secs(&[
+            ("link", &link),
+            ("router", &down),
+            ("isp", &down),
+            ("internet", &down),
+        ]);
+        s[58].events.push(LinkEvent::WifiDisconnected {
+            at: 58_100,
+            reason: DisconnectReason::AccessPointWentAway,
+            raw_reason: None,
+        });
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::Router);
+        // The Wi-Fi drop came later: still the router, less surely.
+        assert_eq!(v.confidence, Confidence::Medium);
+        assert_eq!(v.missing, vec![Missing::MixedEvidence]);
+        assert_eq!(v.evidence[0].at, 50_000);
+        assert!(texts(&v).contains(
+            &"The Wi-Fi connection also failed later, so which one failed first is less certain."
+                .to_string()
+        ));
+        never_your_pc(&v);
+    }
+
+    #[test]
+    fn a_clean_single_layer_failure_has_no_mixed_evidence() {
+        // The router, and everything past it, stops answering at 50 s;
+        // nothing lower fails at any point.
+        let down = format!("{} {} {}", r("ok", 50), r("miss", 20), r("ok", 5));
+        let s = secs(&[("router", &down), ("isp", &down), ("internet", &down)]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::Router);
+        assert_eq!(v.confidence, Confidence::High);
+        assert!(!v.missing.contains(&Missing::MixedEvidence), "{v:?}");
+        assert!(v.missing.is_empty());
     }
 
     #[test]
@@ -658,11 +853,42 @@ mod tests {
             ("isp", &r("ok", 20)),
             (
                 "internet",
-                &format!("{} miss ok miss ok ok ok", r("ok", 13)),
+                &format!("{} lost ok lost ok ok ok", r("ok", 13)),
             ),
         ]);
         let (kind, v) = run(&s, true);
         assert_eq!(kind, EpisodeKind::Degradation);
+        assert_eq!(v.culprit, Culprit::WiderInternet);
+    }
+
+    #[test]
+    fn a_degradation_is_dated_from_its_first_slow_probe() {
+        // The lab's internet-slow: the internet answers in 400 ms from 50 s
+        // to 90 s while the ISP hop stays fast.
+        let internet = format!("{} {} {}", r("ok", 50), r("slow", 40), r("ok", 12));
+        let s = secs(&[("isp", &r("ok", 102)), ("internet", &internet)]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Degradation);
+        assert_eq!(v.culprit, Culprit::WiderInternet);
+        assert_eq!(v.evidence[0].at, 50_000);
+    }
+
+    #[test]
+    fn a_rate_limited_isp_ping_while_the_internet_answered_does_not_date_an_isp_degradation() {
+        // The internet misses at 40 s and 43 s (degraded at 43, dated 40).
+        // The ISP hop drops one rate-limited ping at 38 s, while the internet
+        // answers, and another at 47 s. That first drop is no evidence, so
+        // the ISP's degradation must not be dated before the internet's.
+        let mut isp = vec!["ok"; 60];
+        isp[38] = "miss";
+        isp[47] = "miss";
+        let mut internet = vec!["ok"; 60];
+        internet[40] = "lost";
+        internet[43] = "lost";
+        let s = secs(&[("isp", &isp.join(" ")), ("internet", &internet.join(" "))]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Degradation);
+        assert_ne!(v.culprit, Culprit::Isp, "{v:?}");
         assert_eq!(v.culprit, Culprit::WiderInternet);
     }
 
@@ -816,6 +1042,7 @@ mod tests {
         ]);
         let input = EpisodeInput {
             seconds: &s,
+            started_at: 0,
             cut_by_gap: false,
             isp_hop_known: false,
             still_down: true,
@@ -853,11 +1080,79 @@ mod tests {
         );
     }
 
+    /// A router reboot: the router is down, comes back, and the Wi-Fi drops
+    /// once more as it finishes booting. The second episode's context still
+    /// holds the first one's failures; they are not its cause.
+    #[test]
+    fn a_failure_from_before_the_start_is_not_the_cause() {
+        let s = secs(&[
+            ("link", &format!("{} {} up", r("up", 30), r("down", 5))),
+            (
+                "router",
+                &format!("{} {} {} ok", r("miss", 20), r("ok", 10), r("miss", 5)),
+            ),
+            (
+                "internet",
+                &format!("{} {} {} ok", r("miss", 20), r("ok", 10), r("miss", 5)),
+            ),
+        ]);
+        let input = EpisodeInput {
+            seconds: &s,
+            started_at: 30_000,
+            cut_by_gap: false,
+            isp_hop_known: false,
+            still_down: false,
+        };
+        let (kind, v) = judge(&input, &RecorderConfig::default());
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::WifiConnection);
+        assert!(
+            v.evidence.iter().all(|e| e.at >= 30_000),
+            "{:?}",
+            v.evidence
+        );
+        assert!(
+            texts(&v).contains(&"Everything answered again after 5 s.".to_string()),
+            "{:?}",
+            texts(&v)
+        );
+    }
+
+    /// The router also missed pings as the ISP hop failed: no high-confidence
+    /// "ISP", and never "the router kept answering".
+    #[test]
+    fn a_router_that_missed_pings_as_the_isp_failed_lowers_the_confidence() {
+        let s = secs(&[
+            ("router", &format!("{} miss ok miss ok ok", r("ok", 10))),
+            ("isp", &format!("{} miss miss miss ok ok", r("ok", 10))),
+            ("internet", &format!("{} miss miss ok ok ok", r("ok", 10))),
+        ]);
+        let (kind, v) = run(&s, true);
+        assert_eq!(kind, EpisodeKind::Outage);
+        assert_eq!(v.culprit, Culprit::Isp);
+        assert_eq!(v.confidence, Confidence::Medium);
+        assert!(
+            v.missing.contains(&Missing::LowerLayerMissed),
+            "{:?}",
+            v.missing
+        );
+        let t = texts(&v);
+        assert!(
+            t.contains(&"The router also missed some pings at the same time.".to_string()),
+            "{t:?}"
+        );
+        assert!(
+            !t.contains(&"The router kept answering.".to_string()),
+            "{t:?}"
+        );
+    }
+
     #[test]
     fn evidence_lines_matches_judge() {
         let s = secs(&[("router", &down5()), ("internet", &down5())]);
         let input = EpisodeInput {
             seconds: &s,
+            started_at: 0,
             cut_by_gap: false,
             isp_hop_known: false,
             still_down: false,

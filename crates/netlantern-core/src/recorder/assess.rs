@@ -62,7 +62,14 @@ pub fn assess(window: &[Second], cfg: &RecorderConfig) -> Assessment {
     states.insert(Layer::Link, link_state(last, cfg));
     states.insert(
         Layer::Router,
-        probe_state(window, |s| Some(s.router), cfg.router_slow_ms, loss_n, cfg),
+        probe_state(
+            window,
+            |s| Some(s.router),
+            cfg.router_slow_ms,
+            loss_n,
+            cfg,
+            |_| true,
+        ),
     );
     if !last.upstream.is_empty() {
         let hops = last.upstream.len();
@@ -74,6 +81,7 @@ pub fn assess(window: &[Second], cfg: &RecorderConfig) -> Assessment {
                     cfg.router_slow_ms,
                     loss_n,
                     cfg,
+                    |_| true,
                 )
             })
             .max_by_key(|st| severity(*st))
@@ -89,7 +97,14 @@ pub fn assess(window: &[Second], cfg: &RecorderConfig) -> Assessment {
     if isp_known {
         states.insert(
             Layer::Isp,
-            probe_state(window, |s| Some(s.isp), cfg.isp_slow_ms, loss_n, cfg),
+            probe_state(
+                window,
+                |s| Some(s.isp),
+                cfg.isp_slow_ms,
+                loss_n,
+                cfg,
+                |_| true,
+            ),
         );
     }
     states.insert(
@@ -100,6 +115,10 @@ pub fn assess(window: &[Second], cfg: &RecorderConfig) -> Assessment {
             cfg.internet_slow_ms,
             loss_n,
             cfg,
+            // Public hosts drop the odd ping while the internet works: a
+            // lost ping counts as loss only when a TCP check ran that second
+            // and failed too.
+            |s| s.internet_tcp,
         ),
     );
     states.insert(Layer::Dns, dns_state(window, cfg));
@@ -173,13 +192,16 @@ fn link_state(last: &Second, cfg: &RecorderConfig) -> LayerState {
 }
 
 /// Judges one probe layer. `pick` reads the layer's probe out of a second;
-/// `None` (a hop that was not there yet) counts as not probed.
+/// `None` (a hop that was not there yet) counts as not probed. A miss counts
+/// towards the loss threshold only in seconds `counts_loss` accepts; misses in
+/// a row fail the layer whatever it says.
 fn probe_state(
     window: &[Second],
     pick: impl Fn(&Second) -> Option<Probe>,
     slow_ms: f64,
     loss_n: usize,
     cfg: &RecorderConfig,
+    counts_loss: impl Fn(&Second) -> bool,
 ) -> LayerState {
     let probe = |s: &Second| pick(s).unwrap_or(Probe::NotProbed);
     let Some(last) = window.last() else {
@@ -198,11 +220,10 @@ fn probe_state(
     {
         return LayerState::Failed;
     }
-    let recent = window.iter().rev().take(loss_n).map(probe);
     let (mut lost, mut slow) = (0u32, 0u32);
-    for p in recent {
-        match p {
-            Probe::NoAnswer => lost += 1,
+    for s in window.iter().rev().take(loss_n) {
+        match probe(s) {
+            Probe::NoAnswer if counts_loss(s) => lost += 1,
             Probe::Answered { rtt_ms } if rtt_ms > slow_ms => slow += 1,
             _ => {}
         }
@@ -267,6 +288,41 @@ pub(crate) fn first_miss_at(window: &[Second], layer: Layer) -> Option<i64> {
     first
 }
 
+/// Where a degraded probe layer's trouble began: the `at` of the first
+/// second, within the loss window ending at the last second of `window`,
+/// where the layer's probe missed or answered slower than its threshold.
+/// `None` for the link and DNS, which are not judged by the loss window, and
+/// when no such second is found.
+pub(crate) fn first_degraded_at(
+    window: &[Second],
+    layer: Layer,
+    cfg: &RecorderConfig,
+) -> Option<i64> {
+    let bad = |p: &Probe, slow_ms: f64| match p {
+        Probe::NoAnswer => true,
+        Probe::Answered { rtt_ms } => *rtt_ms > slow_ms,
+        Probe::NotProbed => false,
+    };
+    // As in the tracker's raw faults: a hop past the router that misses or
+    // slows while the internet answers in time is no evidence (edge routers
+    // rate-limit ICMP to themselves), so it cannot date a degradation.
+    let hops_count = |s: &Second| !matches!(s.internet, Probe::Answered { rtt_ms } if rtt_ms <= cfg.internet_slow_ms);
+    let troubled = |s: &Second| match layer {
+        Layer::Router => bad(&s.router, cfg.router_slow_ms),
+        Layer::Upstream => hops_count(s) && s.upstream.iter().any(|p| bad(p, cfg.router_slow_ms)),
+        Layer::Isp => hops_count(s) && bad(&s.isp, cfg.isp_slow_ms),
+        Layer::Internet => bad(&s.internet, cfg.internet_slow_ms),
+        Layer::Link | Layer::Dns => false,
+    };
+    window
+        .iter()
+        .rev()
+        .take(ticks(cfg.loss_window, cfg))
+        .filter(|s| troubled(s))
+        .map(|s| s.at)
+        .min()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,6 +351,25 @@ mod tests {
         // And with a healthy second after it.
         w.push(sec(10));
         assert_eq!(state(&w, Layer::Router), Some(LayerState::Ok));
+    }
+
+    /// Public internet hosts drop the odd ping while the internet works: a
+    /// lost ping counts as loss only when a TCP check ran that second and
+    /// failed too.
+    #[test]
+    fn an_internet_ping_miss_counts_as_loss_only_when_tcp_also_failed() {
+        let mut w: Vec<Second> = (0..10).map(sec).collect();
+        w[3].internet = Probe::NoAnswer;
+        w[7].internet = Probe::NoAnswer;
+        assert_eq!(state(&w, Layer::Internet), Some(LayerState::Ok));
+        w[3].internet_tcp = true;
+        w[7].internet_tcp = true;
+        assert_eq!(state(&w, Layer::Internet), Some(LayerState::Degraded));
+        // Two misses in a row still fail it, whatever was tried.
+        let mut w: Vec<Second> = (0..10).map(sec).collect();
+        w[8].internet = Probe::NoAnswer;
+        w[9].internet = Probe::NoAnswer;
+        assert_eq!(state(&w, Layer::Internet), Some(LayerState::Failed));
     }
 
     #[test]

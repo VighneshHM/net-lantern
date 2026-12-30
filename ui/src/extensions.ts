@@ -17,3 +17,16 @@ export interface UiExtensionPage {
  * `@netlantern/extensions`.
  */
 export const extensionPages: UiExtensionPage[] = [];
+
+/** A range the recorder screen offers. The public build offers 24 hours only. */
+export interface RecorderRange {
+  id: string;
+  label: string;
+  ms: number;
+}
+export const recorderRanges: RecorderRange[] = [
+  { id: "24h", label: "Last 24 hours", ms: 86_400_000 },
+];
+
+/** Extra controls in the recorder screen's header (the private build's report export). Empty here. */
+export const recorderActions: ReactNode[] = [];

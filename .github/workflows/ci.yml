@@ -1,10 +1,11 @@
 name: CI
 
 on:
-  # Pushes to main, plus pull requests: a PR branch is checked once, not
-  # once for the push and again for the PR.
+  # Pushes to main and test, plus pull requests: a PR branch is checked once,
+  # not once for the push and again for the PR. Feature branches go through
+  # test, test goes to main (see docs/RELEASING.md).
   push:
-    branches: [main]
+    branches: [main, test]
   pull_request:
   workflow_dispatch:
 
@@ -19,9 +20,9 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -52,6 +53,8 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: cargo test
         run: cargo test --workspace
+      - name: Recorder bench
+        run: cargo run -p xtask -- recorder-bench --runs 5 --seed 1
       - name: cargo build
         run: cargo build -p netlantern
 
@@ -70,7 +73,7 @@ jobs:
 
       - name: Upload Playwright report
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-report
           path: |
@@ -86,9 +89,9 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
