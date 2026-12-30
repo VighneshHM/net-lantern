@@ -293,7 +293,8 @@ test.describe.serial("demo mode", () => {
     // click, not check(): the box follows the server's answer, so it flips a moment later.
     await check.click();
     await expect(check).toBeChecked();
-    await expect(page.getByText("You have version 0.1.0.")).toBeVisible();
+    // Any version: the demo serves the app's own version as the latest (scenarios/home.json).
+    await expect(page.getByText(/^You have version \d+\.\d+\.\d+\.$/)).toBeVisible();
     await expect(page.getByText(/is available/)).toHaveCount(0);
   });
 
