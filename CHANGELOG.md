@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.1
+
 - The app's startup is now a library function, so other builds can add their own features.
 
 ## 0.2.0
