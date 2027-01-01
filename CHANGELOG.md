@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.1
+
+- The app's startup is now a library function, so other builds can add their own features.
+
 ## 0.2.0
 
 - A flight recorder checks the link, router and internet every second, groups failures into episodes and records which layer failed first. It contacts only the addresses diagnosis already uses and the hops on the route to 1.1.1.1; nothing is uploaded.

@@ -22,7 +22,7 @@ Result: 2026-12-22, 5 runs logged (R1, R3, R8, R10 and an extra with this PC's W
 
 4. **Do the release per [docs/RELEASING.md](../RELEASING.md).** Branch `release/0.2.0` from `test` and bump `Cargo.toml` and `apps/desktop/src-tauri/Cargo.toml` to `0.2.0`. Retitle the CHANGELOG "Unreleased" to "0.2.0" and add a fresh empty "## Unreleased" above it. Merge `release/0.2.0` into `test`, then open the release pull request from `test` into `main` and merge it. Tag `main` (`v0.2.0`) and publish the draft.
 
-Result:
+Result: 2027-01-01, 0.2.0 released. `release/0.2.0` was merged into `test` (PR 19) and `test` into `main` (PR 20). `v0.2.0` was tagged on `main` at 94e00d9, and the Release workflow's draft was published. Two CI failures on the release branch were fixed on the way: an unneeded `mut` in a new recorder test, and a demo e2e test that hard-coded version 0.1.0 (it now accepts any version).
 
 5. **Then start the private half's plan in `net-lantern-pro`.**
 
