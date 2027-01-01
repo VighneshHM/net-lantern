@@ -2592,7 +2592,7 @@ dependencies = [
 
 [[package]]
 name = "netlantern"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "netlantern-core",
@@ -2611,7 +2611,7 @@ dependencies = [
 
 [[package]]
 name = "netlantern-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "futures",
  "netlantern-platform",
@@ -2625,7 +2625,7 @@ dependencies = [
 
 [[package]]
 name = "netlantern-desktop"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "netlantern",
  "netlantern-core",
@@ -2641,7 +2641,7 @@ dependencies = [
 
 [[package]]
 name = "netlantern-platform"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "hickory-proto",
@@ -2659,7 +2659,7 @@ dependencies = [
 
 [[package]]
 name = "netlantern-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "axum",
