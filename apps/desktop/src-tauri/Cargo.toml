@@ -7,6 +7,9 @@ publish = false
 # Keeps this crate out of the root workspace.
 [workspace]
 
+[lib]
+name = "netlantern_desktop"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
