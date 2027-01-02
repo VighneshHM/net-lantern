@@ -206,6 +206,9 @@ impl Host {
 
         state.monitor.start();
         state.recorder.start();
+        if state.extensions.iter().any(|e| e.replaces_update_check()) {
+            state.updates.withdraw();
+        }
         state.updates.start();
         for extension in &state.extensions {
             extension.start(&state);

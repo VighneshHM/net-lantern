@@ -15,6 +15,7 @@ vi.mock("@netlantern/extensions", () => ({
   extensionPages: [],
   recorderRanges: ext.ranges,
   recorderActions: ext.actions,
+  productName: "Net Lantern",
 }));
 
 const PUBLIC_RANGES = [{ id: "24h", label: "Last 24 hours", ms: 86_400_000 }];

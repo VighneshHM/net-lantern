@@ -11,9 +11,9 @@ use netlantern_core::Notifier;
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
 
-/// `Net Lantern: {title}`, so the notification says whose it is.
-pub fn format_title(title: &str) -> String {
-    format!("Net Lantern: {title}")
+/// `{product}: {title}`, so the notification says whose it is.
+pub fn format_title(product: &str, title: &str) -> String {
+    format!("{product}: {title}")
 }
 
 /// Remembers which errors were logged already.
@@ -34,13 +34,16 @@ impl OnceLog {
 /// runtime, so `notify` does not block the monitor.
 pub struct TauriNotifier {
     handle: AppHandle,
+    /// The edition's name ("Net Lantern"): monitor titles start with it.
+    product: &'static str,
     errors: OnceLog,
 }
 
 impl TauriNotifier {
-    pub fn new(handle: AppHandle) -> Self {
+    pub fn new(handle: AppHandle, product: &'static str) -> Self {
         Self {
             handle,
+            product,
             errors: OnceLog::default(),
         }
     }
@@ -65,7 +68,14 @@ impl TauriNotifier {
 
 impl Notifier for TauriNotifier {
     fn notify(&self, title: &str, body: &str) {
-        self.show(&format_title(title), body);
+        self.show(&format_title(self.product, title), body);
+    }
+}
+
+impl TauriNotifier {
+    /// The edition's name, for notifications the app shows itself.
+    pub fn product(&self) -> &'static str {
+        self.product
     }
 }
 
@@ -76,8 +86,12 @@ mod tests {
     #[test]
     fn notifier_formats_title() {
         assert_eq!(
-            format_title("Office printer is offline"),
+            format_title("Net Lantern", "Office printer is offline"),
             "Net Lantern: Office printer is offline"
+        );
+        assert_eq!(
+            format_title("Net Lantern Pro", "Office printer is offline"),
+            "Net Lantern Pro: Office printer is offline"
         );
     }
 

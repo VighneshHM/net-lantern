@@ -11,7 +11,7 @@ function host(over: Partial<HostInfo["autostart"]> = {}, kind: HostInfo["kind"] 
 }
 
 function update(over: Partial<UpdateStatus> = {}): UpdateStatus {
-  return { setting: false, current: "0.7.0", latest: null, newer: false, url: null, checked_at: null, ...over };
+  return { offered: true, setting: false, current: "0.7.0", latest: null, newer: false, url: null, checked_at: null, ...over };
 }
 
 function clipboard(writeText: () => Promise<void>) {
@@ -92,6 +92,14 @@ describe("StartWithWindowsCard unavailable", () => {
 });
 
 describe("UpdatesCard", () => {
+  it("shows only the version when the check is not offered", async () => {
+    mockFetch({ "GET /api/update": [200, update({ offered: false, setting: null })] });
+    renderWithProviders(<UpdatesCard />);
+    expect(await screen.findByText("You have version 0.7.0.")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Check GitHub for new versions" })).toBeNull();
+    expect(screen.queryByText(/asks GitHub/)).toBeNull();
+  });
+
   it("a_failed_update_change_shows_an_alert", async () => {
     mockFetch({
       "GET /api/update": [200, update({ setting: false })],

@@ -1,5 +1,5 @@
 //! The seams the private build uses to add Pro and Office features: extra
-//! routes, background work, recorder retention. The public build ships none
+//! routes, background work, recorder retention, the update check. The public build ships none
 //! (every public binary passes no extensions) and holds no licence or gating
 //! code: paid features are absent from it, not switched off.
 
@@ -44,6 +44,33 @@ pub trait Extension: Send + Sync {
     fn recorder_retention(&self) -> Option<RecorderRetention> {
         None
     }
+
+    /// `true` when this extension's build has its own update channel. The
+    /// public check asks about the free edition's releases, so when any
+    /// extension says `true` the host withdraws it: no request is ever sent and
+    /// the dashboard shows no update question, setting or banner.
+    fn replaces_update_check(&self) -> bool {
+        false
+    }
+
+    /// The edition's name, when it is not plain "Net Lantern" (like
+    /// "Net Lantern Pro"). It titles the window, the tray icon and
+    /// notifications. See [`product_name`].
+    fn product_name(&self) -> Option<&'static str> {
+        None
+    }
+}
+
+/// The public build's name.
+pub const PRODUCT_NAME: &str = "Net Lantern";
+
+/// The name to show: the first extension's [`Extension::product_name`], or
+/// [`PRODUCT_NAME`].
+pub fn product_name(extensions: &[Arc<dyn Extension>]) -> &'static str {
+    extensions
+        .iter()
+        .find_map(|e| e.product_name())
+        .unwrap_or(PRODUCT_NAME)
 }
 
 /// The recorder retention to run with: per field (aggregates, episodes), the
@@ -130,6 +157,26 @@ mod tests {
         assert_eq!(route_paths(&root), ["/"]);
         let root: Router<AppState> = Router::new().route("/", get(|| async {}));
         assert_eq!(route_paths(&root), ["/"]);
+    }
+
+    struct Named(Option<&'static str>);
+    impl Extension for Named {
+        fn name(&self) -> &'static str {
+            "named"
+        }
+        fn product_name(&self) -> Option<&'static str> {
+            self.0
+        }
+    }
+
+    #[test]
+    fn the_product_name_is_the_first_extension_that_gives_one() {
+        assert_eq!(product_name(&[]), "Net Lantern");
+        let none: Arc<dyn Extension> = Arc::new(Named(None));
+        let pro: Arc<dyn Extension> = Arc::new(Named(Some("Net Lantern Pro")));
+        let other: Arc<dyn Extension> = Arc::new(Named(Some("Other")));
+        assert_eq!(product_name(&[Arc::clone(&none)]), "Net Lantern");
+        assert_eq!(product_name(&[none, pro, other]), "Net Lantern Pro");
     }
 
     #[test]

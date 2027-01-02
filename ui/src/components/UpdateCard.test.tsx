@@ -7,6 +7,7 @@ import { UpdateBanner, UpdateQuestion } from "./UpdateCard";
 
 function update(over: Record<string, unknown> = {}) {
   return {
+    offered: true,
     setting: true,
     current: "0.7.0",
     latest: null,
@@ -42,6 +43,17 @@ beforeEach(() => {
 });
 
 describe("UpdateQuestion", () => {
+  it("shows no question or banner when the check is not offered", async () => {
+    const calls = mockFetch({
+      "GET /api/update": [200, update({ offered: false, setting: null, ...{ latest: "0.8.0", newer: true } })],
+    });
+    renderBoth();
+    await waitFor(() => expect(calls.some((c) => c.method === "GET")).toBe(true));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText("Check for new versions?")).toBeNull();
+    expect(screen.queryByText(/is available/)).toBeNull();
+  });
+
   it("question_shows_when_unanswered_and_sets_yes_or_no", async () => {
     const user = userEvent.setup();
     const calls = mockFetch({

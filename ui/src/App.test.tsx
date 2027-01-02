@@ -18,6 +18,7 @@ vi.mock("@netlantern/extensions", () => ({
   extensionPages: ext.pages,
   recorderRanges: [{ id: "24h", label: "Last 24 hours", ms: 86_400_000 }],
   recorderActions: [],
+  productName: "Net Lantern",
 }));
 
 /** When set, `ensureSession` rejects instead of running for real. */

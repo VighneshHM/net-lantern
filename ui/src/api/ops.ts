@@ -8,6 +8,8 @@ export interface HostInfo {
 }
 
 export interface UpdateStatus {
+  /** False when this edition checks for updates its own way: show no question, setting or banner. */
+  offered: boolean;
   setting: boolean | null;
   current: string;
   latest: string | null;

@@ -11,7 +11,6 @@ import { clockTime } from "../lib/time";
 
 const W = 1000;
 const H = 32;
-const SIX_HOURS = 6 * 3_600_000;
 
 export const GROUP_COLOUR: Record<Group, string> = {
   link: "var(--rec-link)",
@@ -45,20 +44,43 @@ function gaps(coverage: Span[], window: Span): Span[] {
   return out;
 }
 
-/** Local times at a multiple of six hours inside the window. */
-function ticks(window: Span): number[] {
+const TWO_DAYS = 2 * 24 * 3_600_000;
+/** Longer ranges label days, never more than this many. */
+const MAX_DAY_LABELS = 8;
+
+/** Local times inside the window at a multiple of `hours` hours, stepping by local clock. */
+function clockTicks(window: Span, hours: number, everyDays: number): number[] {
   const d = new Date(window.start);
   d.setMinutes(0, 0, 0);
-  d.setHours(Math.floor(d.getHours() / 6) * 6);
+  d.setHours(Math.floor(d.getHours() / hours) * hours);
   const out: number[] = [];
+  let day = 0;
   // Step by local clock, so a daylight-saving change does not shift the labels.
-  for (let t = d.getTime(); t < window.end; ) {
-    if (t >= window.start) out.push(t);
+  for (let t = d.getTime(); t < window.end; day++) {
+    if (t >= window.start && day % everyDays === 0) out.push(t);
     const next = new Date(t);
-    next.setHours(next.getHours() + 6);
-    t = next.getTime() > t ? next.getTime() : t + SIX_HOURS;
+    next.setHours(next.getHours() + hours);
+    t = next.getTime() > t ? next.getTime() : t + hours * 3_600_000;
   }
   return out;
+}
+
+/**
+ * Where the strip draws its lines and labels: every six hours (labelled by
+ * time) up to two days, then local midnights (labelled by date), spread out so
+ * there are never more than eight.
+ */
+function ticks(window: Span): { t: number; label: string }[] {
+  const span = window.end - window.start;
+  if (span <= TWO_DAYS) {
+    return clockTicks(window, 6, 1).map((t) => ({ t, label: clockTime(t) }));
+  }
+  const days = Math.ceil(span / (24 * 3_600_000));
+  const every = Math.max(1, Math.ceil(days / MAX_DAY_LABELS));
+  return clockTicks(window, 24, every).map((t) => ({
+    t,
+    label: new Date(t).toLocaleDateString([], { day: "numeric", month: "short" }),
+  }));
 }
 
 function segmentLabel(seg: Segment, episode: Episode | undefined): string {
@@ -128,7 +150,7 @@ export function RecorderStrip({
             fill="url(#rec-hatch)"
           />
         ))}
-        {ticks(window).map((t) => (
+        {ticks(window).map(({ t }) => (
           <line
             key={t}
             x1={x(t)}
@@ -171,13 +193,14 @@ export function RecorderStrip({
         })}
       </svg>
       <div className="relative h-4 text-xs text-text-muted" aria-hidden="true">
-        {ticks(window).map((t) => (
+        {ticks(window).map(({ t, label }) => (
           <span
             key={t}
+            data-testid="strip-label"
             className="absolute -translate-x-1/2"
             style={{ left: `${(x(t) / W) * 100}%` }}
           >
-            {clockTime(t)}
+            {label}
           </span>
         ))}
       </div>

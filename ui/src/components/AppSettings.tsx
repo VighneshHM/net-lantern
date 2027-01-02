@@ -112,16 +112,20 @@ export function UpdatesCard() {
       <h2 className={heading}>Updates</h2>
       {data && (
         <>
-          <Check
-            label="Check GitHub for new versions"
-            checked={data.setting === true}
-            disabled={busy}
-            onChange={(on) => void change(on)}
-          />
-          <p className={note}>
-            Net Lantern asks GitHub for the latest version number once a day. Nothing about your
-            network is sent.
-          </p>
+          {data.offered && (
+            <>
+              <Check
+                label="Check GitHub for new versions"
+                checked={data.setting === true}
+                disabled={busy}
+                onChange={(on) => void change(on)}
+              />
+              <p className={note}>
+                Net Lantern asks GitHub for the latest version number once a day. Nothing about your
+                network is sent.
+              </p>
+            </>
+          )}
           <p className="m-0 text-sm">
             <span>You have version {data.current}.</span>
             {data.newer && data.latest && (

@@ -16,20 +16,25 @@ use netlantern_core::Notifier;
 type Show = Box<dyn Fn(&str, &str) -> Result<(), String> + Send>;
 
 /// The notifier for this platform: Windows toasts on Windows, nothing elsewhere.
-pub fn desktop_notifier() -> Arc<dyn Notifier> {
+/// Titles start with `product` ("Net Lantern").
+pub fn desktop_notifier(product: &'static str) -> Arc<dyn Notifier> {
     #[cfg(windows)]
     {
-        Arc::new(WindowsToast::with_show(Box::new(show_windows_toast)))
+        Arc::new(WindowsToast::with_show(
+            product,
+            Box::new(show_windows_toast),
+        ))
     }
     #[cfg(not(windows))]
     {
+        let _ = product;
         Arc::new(netlantern_core::NoopNotifier)
     }
 }
 
-/// `Net Lantern: {title}`, so the toast says whose it is.
-fn format_title(title: &str) -> String {
-    format!("Net Lantern: {title}")
+/// `{product}: {title}`, so the toast says whose it is.
+fn format_title(product: &str, title: &str) -> String {
+    format!("{product}: {title}")
 }
 
 #[cfg(windows)]
@@ -44,6 +49,7 @@ fn show_windows_toast(title: &str, body: &str) -> Result<(), String> {
 
 /// Hands each notification to a thread that shows them one at a time.
 struct WindowsToast {
+    product: &'static str,
     tx: Option<Sender<(String, String)>>,
     /// Kept only so a test can wait for the queue to drain.
     #[cfg(test)]
@@ -51,7 +57,7 @@ struct WindowsToast {
 }
 
 impl WindowsToast {
-    fn with_show(show: Show) -> Self {
+    fn with_show(product: &'static str, show: Show) -> Self {
         let (tx, rx) = channel::<(String, String)>();
         let _thread = std::thread::Builder::new()
             .name("toast".into())
@@ -69,6 +75,7 @@ impl WindowsToast {
             })
             .expect("start the toast thread");
         Self {
+            product,
             tx: Some(tx),
             #[cfg(test)]
             thread: Some(_thread),
@@ -89,7 +96,7 @@ impl Notifier for WindowsToast {
     fn notify(&self, title: &str, body: &str) {
         if let Some(tx) = &self.tx {
             // A closed channel means the thread is gone; nothing to show to.
-            let _ = tx.send((format_title(title), body.to_string()));
+            let _ = tx.send((format_title(self.product, title), body.to_string()));
         }
     }
 }
@@ -102,8 +109,12 @@ mod tests {
     #[test]
     fn titles_get_the_app_name_prefix() {
         assert_eq!(
-            format_title("Office printer is offline"),
+            format_title("Net Lantern", "Office printer is offline"),
             "Net Lantern: Office printer is offline"
+        );
+        assert_eq!(
+            format_title("Net Lantern Pro", "Office printer is offline"),
+            "Net Lantern Pro: Office printer is offline"
         );
     }
 
@@ -111,12 +122,15 @@ mod tests {
     fn the_toast_thread_survives_a_failing_show() {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&seen);
-        let toast = WindowsToast::with_show(Box::new(move |title, body| {
-            log.lock()
-                .unwrap()
-                .push((title.to_string(), body.to_string()));
-            Err("no desktop".to_string())
-        }));
+        let toast = WindowsToast::with_show(
+            "Net Lantern",
+            Box::new(move |title, body| {
+                log.lock()
+                    .unwrap()
+                    .push((title.to_string(), body.to_string()));
+                Err("no desktop".to_string())
+            }),
+        );
         toast.notify("One", "first");
         toast.notify("Two", "second");
         toast.finish();

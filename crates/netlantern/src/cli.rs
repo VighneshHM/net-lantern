@@ -2,7 +2,10 @@
 
 use std::path::PathBuf;
 
-use clap::Parser;
+use std::ffi::OsString;
+use std::path::Path;
+
+use clap::{CommandFactory, FromArgMatches, Parser};
 
 /// Net Lantern: see what is on your Wi-Fi network.
 #[derive(Debug, Parser)]
@@ -74,9 +77,57 @@ pub struct Cli {
     pub phone_check: bool,
 }
 
+impl Cli {
+    /// Parses `args` like [`Parser::parse_from`], naming the program after the
+    /// first item's file name (so `netlantern-pro --version` says
+    /// `netlantern-pro`). Ends the process on `--help`, `--version` or a bad
+    /// argument.
+    pub fn parse_named(args: impl IntoIterator<Item = OsString>) -> Self {
+        let args: Vec<OsString> = args.into_iter().collect();
+        let matches = Self::named(args.first()).get_matches_from(args);
+        Self::from_arg_matches(&matches).unwrap_or_else(|e| e.exit())
+    }
+
+    /// The command, named after `program`'s file stem ("netlantern" when
+    /// there is none).
+    fn named(program: Option<&OsString>) -> clap::Command {
+        let name = program
+            .and_then(|p| Path::new(p).file_stem())
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("netlantern");
+        // Once per process: clap needs a &'static str without its "string" feature.
+        let name: &'static str = Box::leak(name.to_string().into_boxed_str());
+        Self::command().name(name)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_program_is_named_after_its_file() {
+        let version = env!("CARGO_PKG_VERSION");
+        let arg = |s: &str| OsString::from(s);
+        assert_eq!(
+            Cli::named(Some(&arg(
+                r"C:\Program Files\Net Lantern Pro\netlantern-pro.exe"
+            )))
+            .render_version(),
+            format!("netlantern-pro {version}\n")
+        );
+        assert_eq!(
+            Cli::named(Some(&arg("netlantern"))).render_version(),
+            format!("netlantern {version}\n")
+        );
+        assert_eq!(
+            Cli::named(None).render_version(),
+            format!("netlantern {version}\n")
+        );
+        let c = Cli::parse_named([arg("netlantern-pro"), arg("--demo")]);
+        assert_eq!(c.demo, Some(None));
+    }
 
     #[test]
     fn demo_flag_forms() {

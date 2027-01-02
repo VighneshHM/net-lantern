@@ -400,7 +400,8 @@ fn start(
     extensions: Vec<Arc<dyn Extension>>,
 ) {
     let handle = app.handle().clone();
-    let notifier = Arc::new(TauriNotifier::new(handle.clone()));
+    let product = netlantern_server::product_name(&extensions);
+    let notifier = Arc::new(TauriNotifier::new(handle.clone(), product));
     let on_open = {
         let handle = handle.clone();
         // Runs on the pipe task: hand off and return at once.
@@ -447,7 +448,7 @@ fn start(
         }
     };
 
-    let has_tray = match tray::build(app) {
+    let has_tray = match tray::build(app, product) {
         Ok(_) => true,
         Err(e) => {
             tracing::warn!("cannot add the tray icon, so closing the window quits: {e}");
@@ -473,7 +474,7 @@ fn start(
         fatal(&handle, &notifier, "The dashboard address is not valid.");
     };
     let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(url))
-        .title("Net Lantern")
+        .title(product)
         .inner_size(1200.0, 800.0)
         .visible(!hidden)
         .on_navigation(move |url| match navigation(url, port) {
@@ -936,7 +937,7 @@ fn on_close(window: &Window) {
         if let Err(e) = store.set_global_setting(TRAY_HINT_KEY, "on").await {
             tracing::warn!("cannot remember that the tray hint was shown: {e}");
         }
-        notifier.show("Net Lantern", TRAY_HINT);
+        notifier.show(notifier.product(), TRAY_HINT);
     });
 }
 
