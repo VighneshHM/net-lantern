@@ -19,7 +19,9 @@ mod ws;
 pub use auth::{Auth, AuthLimits, SessionKind};
 pub use debug_info::Redactor;
 pub use error::ApiError;
-pub use extension::{largest_recorder_retention, Extension, StopFuture};
+pub use extension::{
+    largest_recorder_retention, product_name, Extension, StopFuture, PRODUCT_NAME,
+};
 pub use guard::{guard, AccessPolicy, GuardState, SESSION_COOKIE};
 pub use phone::{
     LanBinder, LoopbackLanBinder, PhoneAccess, PhoneState, PhoneStatus, RealLanBinder,

@@ -42,7 +42,7 @@ function renderDashboard(routes: MockRoutes = {}) {
     "GET /api/scans/latest": [200, LATEST_SCAN],
     "GET /api/update": [
       200,
-      { setting: true, current: "0.7.0", latest: null, newer: false, url: null, checked_at: null },
+      { offered: true, setting: true, current: "0.7.0", latest: null, newer: false, url: null, checked_at: null },
     ],
     ...routes,
   });
@@ -716,7 +716,7 @@ describe("Dashboard update prompts", () => {
     renderDashboard({
       "GET /api/update": [
         200,
-        { setting: null, current: "0.7.0", latest: null, newer: false, url: null, checked_at: null },
+        { offered: true, setting: null, current: "0.7.0", latest: null, newer: false, url: null, checked_at: null },
       ],
     });
     expect(await screen.findByRole("heading", { name: "Check for new versions?" })).toBeInTheDocument();
@@ -727,6 +727,7 @@ describe("Dashboard update prompts", () => {
       "GET /api/update": [
         200,
         {
+          offered: true,
           setting: true,
           current: "0.7.0",
           latest: "0.8.0",

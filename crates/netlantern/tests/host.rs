@@ -446,6 +446,35 @@ async fn the_running_recorder_keeps_data_as_long_as_an_extension_asks() {
     Serving::new(host).shut_down().await;
 }
 
+/// Has its own update channel, so the public check is withdrawn.
+struct OwnUpdates;
+
+impl Extension for OwnUpdates {
+    fn name(&self) -> &'static str {
+        "own_updates"
+    }
+
+    fn replaces_update_check(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_with_its_own_updates_withdraws_the_public_check() {
+    let mut opts = demo_options(&unique_pipe("own-updates"));
+    opts.backend = Backend::Memory;
+    opts.extensions = vec![Arc::new(OwnUpdates)];
+    let host = start_running(opts).await;
+    assert!(!host.state().updates.status().await.unwrap().offered);
+    Serving::new(host).shut_down().await;
+
+    let mut opts = demo_options(&unique_pipe("public-updates"));
+    opts.backend = Backend::Memory;
+    let host = start_running(opts).await;
+    assert!(host.state().updates.status().await.unwrap().offered);
+    Serving::new(host).shut_down().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bare_demo_starts_with_a_recorded_day() {
     let host = start_running(demo_options(&unique_pipe("recorded-day"))).await;

@@ -30,7 +30,10 @@ const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct UpdateStatus {
-    /// `None`: not answered yet.
+    /// `false` when this build checks for updates its own way (see
+    /// [`Updates::withdraw`]): the client shows no question, setting or banner.
+    pub offered: bool,
+    /// `None`: not answered yet, or not offered.
     pub setting: Option<bool>,
     pub current: String,
     pub latest: Option<String>,
@@ -58,6 +61,8 @@ pub struct Updates {
     wake: Notify,
     /// Set after a failure was logged, cleared by the next good answer.
     warned: AtomicBool,
+    /// Cleared by [`Updates::withdraw`]; never set again.
+    offered: AtomicBool,
     task: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -78,6 +83,7 @@ impl Updates {
             known: Mutex::new(Known::default()),
             wake: Notify::new(),
             warned: AtomicBool::new(false),
+            offered: AtomicBool::new(true),
             task: Mutex::new(None),
         })
     }
@@ -85,6 +91,9 @@ impl Updates {
     /// Checks at start (if on), then every 24 hours, and right after the
     /// setting turns on. A second call does nothing.
     pub fn start(self: &Arc<Self>) {
+        if !self.offered() {
+            return;
+        }
         let mut task = self.task.lock().unwrap_or_else(|e| e.into_inner());
         if task.is_some() {
             return;
@@ -104,6 +113,20 @@ impl Updates {
                 }
             }
         }));
+    }
+
+    /// For a build with its own update channel (the public check points at
+    /// the free edition's releases): nothing is ever requested, the status says
+    /// `offered: false`, and turning the check on is refused. Call before
+    /// [`start`](Self::start); it cannot be undone.
+    pub fn withdraw(&self) {
+        self.offered.store(false, Ordering::SeqCst);
+        self.stop();
+        self.forget();
+    }
+
+    fn offered(&self) -> bool {
+        self.offered.load(Ordering::SeqCst)
     }
 
     pub fn stop(&self) {
@@ -130,6 +153,11 @@ impl Updates {
     /// Saves the answer. Turning on checks right away (in the background);
     /// turning off forgets what was learned.
     pub async fn set_enabled(&self, on: bool) -> Result<UpdateStatus, CoreError> {
+        if !self.offered() {
+            return Err(CoreError::Unsupported(
+                "This edition checks for updates its own way.",
+            ));
+        }
         let before = self.status().await?;
         let value = if on { "on" } else { "off" };
         self.store
@@ -149,6 +177,9 @@ impl Updates {
     }
 
     async fn enabled(&self) -> Result<Option<bool>, CoreError> {
+        if !self.offered() {
+            return Ok(None);
+        }
         Ok(self
             .store
             .global_setting(UPDATE_CHECK_KEY)
@@ -166,6 +197,7 @@ impl Updates {
             None => (None, None),
         };
         UpdateStatus {
+            offered: self.offered(),
             setting,
             current: self.current.to_string(),
             newer: url.is_some(),
@@ -504,6 +536,40 @@ mod tests {
         assert_eq!(s.setting, None);
         assert!(!s.newer);
         u.stop();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_withdrawn_check_never_asks_and_refuses_to_turn_on() {
+        let fake = Fake::new(ok(200, &release("v0.2.0", &good_url("v0.2.0"), false)));
+        let (u, store, _) = make(&fake);
+        store
+            .set_global_setting(UPDATE_CHECK_KEY, "on")
+            .await
+            .unwrap();
+        u.withdraw();
+        u.start();
+        settle().await;
+        tokio::time::sleep(Duration::from_secs(72 * 3600)).await;
+        settle().await;
+        assert_eq!(fake.calls(), 0);
+        let s = u.status().await.unwrap();
+        assert!(!s.offered);
+        assert_eq!(s.setting, None);
+        assert!(!s.newer);
+        assert!(matches!(
+            u.set_enabled(true).await,
+            Err(CoreError::Unsupported(_))
+        ));
+        settle().await;
+        assert_eq!(fake.calls(), 0);
+        u.stop();
+    }
+
+    #[tokio::test]
+    async fn the_check_is_offered_by_default() {
+        let fake = Fake::new(ok(200, &release("v0.2.0", &good_url("v0.2.0"), false)));
+        let (u, _, _) = make(&fake);
+        assert!(u.status().await.unwrap().offered);
     }
 
     #[tokio::test(start_paused = true)]

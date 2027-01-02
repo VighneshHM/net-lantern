@@ -30,3 +30,6 @@ export const recorderRanges: RecorderRange[] = [
 
 /** Extra controls in the recorder screen's header (the private build's report export). Empty here. */
 export const recorderActions: ReactNode[] = [];
+
+/** The edition's name, shown in the sidebar and the page title. */
+export const productName = "Net Lantern";

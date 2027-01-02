@@ -44,7 +44,7 @@ describe("Settings", () => {
       "GET /api/host": [200, { kind: "desktop", version: "0.7.0", autostart: { available: true, enabled: false } }],
       "GET /api/update": [
         200,
-        { setting: false, current: "0.7.0", latest: null, newer: false, url: null, checked_at: null },
+        { offered: true, setting: false, current: "0.7.0", latest: null, newer: false, url: null, checked_at: null },
       ],
     });
     renderWithProviders(<AppRoutes />, "/settings");

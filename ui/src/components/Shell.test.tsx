@@ -19,6 +19,8 @@ vi.mock("@netlantern/extensions", () => ({
   extensionPages: ext.pages,
   recorderRanges: [{ id: "24h", label: "Last 24 hours", ms: 86_400_000 }],
   recorderActions: [],
+  // Not the public name, so the brand test shows the seam is used.
+  productName: "Net Lantern Pro",
 }));
 
 function renderAt(path: string) {
@@ -91,9 +93,9 @@ describe("Shell", () => {
     expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("does not make the brand a link", () => {
+  it("does not make the brand a link, and names the edition", () => {
     renderAt("/");
-    expect(screen.getByText("Net Lantern")).toBeInTheDocument();
+    expect(screen.getByText("Net Lantern Pro")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute("aria-current", "page");
   });
 

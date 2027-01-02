@@ -17,7 +17,7 @@ export function UpdateBanner() {
   const { data } = useUpdate();
   const [dismissed, setDismissed] = useState<string | null>(readDismissed);
 
-  if (!data || !data.newer || !data.latest || dismissed === data.latest) return null;
+  if (!data || !data.offered || !data.newer || !data.latest || dismissed === data.latest) return null;
   const latest = data.latest;
 
   function dismiss() {
@@ -68,7 +68,7 @@ export function UpdateQuestion() {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
 
-  if (!data || data.setting !== null) return null;
+  if (!data || !data.offered || data.setting !== null) return null;
 
   async function answer(on: boolean) {
     setBusy(true);

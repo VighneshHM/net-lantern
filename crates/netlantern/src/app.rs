@@ -17,7 +17,6 @@ use crate::instance;
 use crate::logging::{init as init_log, install_panic_hook, LogGuard, LogOptions};
 use crate::notify::desktop_notifier;
 use crate::report;
-use clap::Parser;
 use netlantern_core::{
     CongestionConfig, CoreError, DiagnoseConfig, DiagnoseManager, DiagnoseStart, EventBus,
     NoopNotifier, Notifier, RunState, ScanConfig, ScanManager, ScanMode, ScanState, StartOutcome,
@@ -48,7 +47,7 @@ pub async fn run_until(
     extensions: Vec<Arc<dyn Extension>>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> ExitCode {
-    let cli = Cli::parse_from(args);
+    let cli = Cli::parse_named(args);
     // Held until the process ends: dropping it flushes the log files.
     let _log_guard = init_logging(&cli);
     install_panic_hook();
@@ -70,7 +69,7 @@ pub async fn run_until(
     let notifier: Arc<dyn Notifier> = if cli.no_notify {
         Arc::new(NoopNotifier)
     } else {
-        desktop_notifier()
+        desktop_notifier(netlantern_server::product_name(&extensions))
     };
     let opts = HostOptions {
         backend: backend(&cli),

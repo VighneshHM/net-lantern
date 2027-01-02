@@ -113,6 +113,30 @@ describe("RecorderStrip", () => {
     expect(screen.getByText("Not recorded")).toBeInTheDocument();
   });
 
+  it("labels a 7-day range by day, one label a day", () => {
+    const week = { start: new Date(2026, 11, 6).getTime(), end: new Date(2026, 11, 13).getTime() };
+    renderWithProviders(
+      <RecorderStrip episodes={[]} open={null} coverage={[week]} window={week} now={week.end} />,
+    );
+    const labels = screen.getAllByTestId("strip-label").map((l) => l.textContent ?? "");
+    expect(labels).toHaveLength(7);
+    expect(labels.every((l) => !/^\d\d:\d\d$/.test(l))).toBe(true);
+    expect(labels[0]).toBe(new Date(2026, 11, 6).toLocaleDateString([], { day: "numeric", month: "short" }));
+  });
+
+  it("keeps a 30-day range to at most 8 labels, spaced apart", () => {
+    const month = { start: new Date(2026, 10, 13).getTime(), end: new Date(2026, 11, 13).getTime() };
+    renderWithProviders(
+      <RecorderStrip episodes={[]} open={null} coverage={[month]} window={month} now={month.end} />,
+    );
+    const lefts = screen
+      .getAllByTestId("strip-label")
+      .map((l) => parseFloat((l as HTMLElement).style.left));
+    expect(lefts.length).toBeGreaterThanOrEqual(4);
+    expect(lefts.length).toBeLessThanOrEqual(8);
+    for (let i = 1; i < lefts.length; i++) expect(lefts[i] - lefts[i - 1]).toBeGreaterThanOrEqual(10);
+  });
+
   it("draws an episode that started 10 s ago inside the strip", () => {
     const { container } = renderWithProviders(
       <RecorderStrip

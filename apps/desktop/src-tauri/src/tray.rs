@@ -11,8 +11,9 @@ const OPEN: &str = "open";
 const QUIT: &str = "quit";
 
 /// Adds the tray icon. Tauri keeps it alive for the life of the app.
-pub fn build(app: &App) -> tauri::Result<TrayIcon> {
-    let open = MenuItem::with_id(app, OPEN, "Open Net Lantern", true, None::<&str>)?;
+/// `product` ("Net Lantern") names the icon and its Open item.
+pub fn build(app: &App, product: &str) -> tauri::Result<TrayIcon> {
+    let open = MenuItem::with_id(app, OPEN, format!("Open {product}"), true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT, "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &quit])?;
     // Its own 32 px image: on Windows the window icon would come from the .ico at
@@ -20,7 +21,7 @@ pub fn build(app: &App) -> tauri::Result<TrayIcon> {
     let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
     TrayIconBuilder::with_id(ID)
         .icon(icon)
-        .tooltip("Net Lantern")
+        .tooltip(product)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {

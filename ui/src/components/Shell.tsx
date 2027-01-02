@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { NavLink, Outlet } from "react-router";
-import { extensionPages } from "@netlantern/extensions";
+import { extensionPages, productName } from "@netlantern/extensions";
 import { useAlerts } from "../api/alerts";
 
 const iconProps = {
@@ -127,7 +127,7 @@ export function Shell() {
             <circle cx="12" cy="12" r="2" />
             <path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2" />
           </svg>
-          Net Lantern
+          {productName}
         </div>
         <nav aria-label="App" className="flex flex-row flex-wrap gap-1 min-[760px]:flex-col">
           {[...NAV, ...extensionNav()].map(({ to, label, icon }) => (
